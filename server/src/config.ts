@@ -1,0 +1,72 @@
+function required(name: string): string {
+  const v = process.env[name];
+  if (!v) throw new Error(`Missing required environment variable ${name}`);
+  return v;
+}
+const optional = (name: string) => process.env[name] || undefined;
+
+export const config = {
+  port: Number(process.env.PORT ?? 8080),
+  publicServerUrl: optional('PUBLIC_SERVER_URL') ?? 'http://localhost:8080',
+  dashboardUrl: optional('DASHBOARD_URL') ?? 'http://localhost:5173',
+  internalSecret: required('INTERNAL_SECRET'), // signs OAuth state; any long random string
+
+  supabase: {
+    url: required('SUPABASE_URL'),
+    serviceRoleKey: required('SUPABASE_SERVICE_ROLE_KEY'),
+  },
+
+  openai: {
+    apiKey: required('OPENAI_API_KEY'),
+    // Any OpenAI-compatible API, e.g. Groq: https://api.groq.com/openai/v1
+    baseURL: optional('OPENAI_BASE_URL'),
+    model: optional('OPENAI_MODEL') ?? 'gpt-4.1',
+    transcribeModel: optional('OPENAI_TRANSCRIBE_MODEL') ?? 'gpt-4o-mini-transcribe',
+  },
+
+  // Two WhatsApp providers: Whapi.Cloud (used when WHAPI_TOKEN is set) or Meta's Cloud API.
+  whapi: {
+    token: optional('WHAPI_TOKEN'),
+    apiUrl: (optional('WHAPI_API_URL') ?? 'https://gate.whapi.cloud').replace(/\/+$/, ''),
+    // Whapi does not sign webhooks: put ?secret=<this> on the webhook URL set in the Whapi panel.
+    webhookSecret: optional('WHAPI_WEBHOOK_SECRET'),
+  },
+
+  whatsapp: {
+    provider: (optional('WHAPI_TOKEN') ? 'whapi' : 'meta') as 'whapi' | 'meta',
+    token: optional('WHAPI_TOKEN') ? optional('WHATSAPP_TOKEN') ?? '' : required('WHATSAPP_TOKEN'),
+    // Meta: the phone number id. Whapi: the bot's own number (only used for logging).
+    phoneNumberId: optional('WHAPI_TOKEN') ? optional('WHATSAPP_PHONE_NUMBER_ID') ?? 'whapi' : required('WHATSAPP_PHONE_NUMBER_ID'),
+    verifyToken: required('WHATSAPP_VERIFY_TOKEN'),
+    appSecret: optional('WHATSAPP_APP_SECRET'),
+    apiVersion: optional('WHATSAPP_API_VERSION') ?? 'v21.0',
+    // Approved message templates for messages sent outside the 24-hour window.
+    // Each template takes the full reminder text as its single {{1}} body parameter.
+    reminderTemplate: optional('WHATSAPP_REMINDER_TEMPLATE'),
+    templateLanguage: optional('WHATSAPP_TEMPLATE_LANGUAGE') ?? 'en',
+  },
+
+  // WhatsApp Flows (Meta Cloud API only). See server/flows/README.md.
+  flows: {
+    businessAccountId: optional('WHATSAPP_BUSINESS_ACCOUNT_ID'),
+    crmFlowId: optional('WHATSAPP_CRM_FLOW_ID'),
+    mode: (optional('WHATSAPP_FLOW_MODE') ?? 'published') as 'draft' | 'published',
+    privateKey: optional('WHATSAPP_FLOW_PRIVATE_KEY'), // PEM (\n-escaped) or base64 of the PEM
+    privateKeyPath: optional('WHATSAPP_FLOW_PRIVATE_KEY_PATH') ?? '.secrets/flow_private.pem',
+    passphrase: optional('WHATSAPP_FLOW_PRIVATE_KEY_PASSPHRASE'),
+  },
+
+  stripe: {
+    secretKey: optional('STRIPE_SECRET_KEY'),
+    webhookSecret: optional('STRIPE_WEBHOOK_SECRET'),
+  },
+
+  google: {
+    clientId: optional('GOOGLE_CLIENT_ID'),
+    clientSecret: optional('GOOGLE_CLIENT_SECRET'),
+  },
+
+  remindersEnabled: (process.env.REMINDERS_ENABLED ?? 'true') !== 'false',
+  // A number the bot doesn't know gets its own client profile and onboarding (single-trainer bots only).
+  autoCreateClients: (process.env.AUTO_CREATE_CLIENTS ?? 'true') !== 'false',
+};

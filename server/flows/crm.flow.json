@@ -1,0 +1,1011 @@
+{
+  "version": "7.3",
+  "data_api_version": "3.0",
+  "routing_model": {
+    "HOME": [
+      "CLIENTS",
+      "PAY_FORM",
+      "BOOK_FORM",
+      "PICK",
+      "DETAIL"
+    ],
+    "CLIENTS": [
+      "CLIENT",
+      "DETAIL"
+    ],
+    "CLIENT": [
+      "CLIENT_MENU",
+      "DETAIL"
+    ],
+    "CLIENT_MENU": [
+      "DETAIL",
+      "PAY_FORM",
+      "BOOK_FORM"
+    ],
+    "PICK": [
+      "DETAIL",
+      "ATTEND"
+    ],
+    "DETAIL": [
+      "DONE"
+    ],
+    "PAY_FORM": [
+      "DONE"
+    ],
+    "BOOK_FORM": [
+      "DONE"
+    ],
+    "ATTEND": [
+      "DONE"
+    ],
+    "DONE": []
+  },
+  "screens": [
+    {
+      "id": "HOME",
+      "title": "Trainer CRM",
+      "data": {
+        "clients_hint": {
+          "type": "string",
+          "__example__": "7 clients · 6 active"
+        },
+        "today_hint": {
+          "type": "string",
+          "__example__": "2 sessions today"
+        },
+        "pay_hint": {
+          "type": "string",
+          "__example__": "USD 200 pending"
+        },
+        "review_hint": {
+          "type": "string",
+          "__example__": "1 plan · 2 videos"
+        }
+      },
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          {
+            "type": "NavigationList",
+            "name": "home_nav",
+            "list-items": [
+              {
+                "id": "clients",
+                "main-content": {
+                  "title": "Clients",
+                  "description": "${data.clients_hint}"
+                },
+                "on-click-action": {
+                  "name": "data_exchange",
+                  "payload": {
+                    "go": "clients"
+                  }
+                }
+              },
+              {
+                "id": "today",
+                "main-content": {
+                  "title": "Today's sessions",
+                  "description": "${data.today_hint}"
+                },
+                "on-click-action": {
+                  "name": "data_exchange",
+                  "payload": {
+                    "go": "today"
+                  }
+                }
+              },
+              {
+                "id": "week",
+                "main-content": {
+                  "title": "Next 7 days",
+                  "description": "Upcoming sessions"
+                },
+                "on-click-action": {
+                  "name": "data_exchange",
+                  "payload": {
+                    "go": "week"
+                  }
+                }
+              },
+              {
+                "id": "pending",
+                "main-content": {
+                  "title": "Pending payments",
+                  "description": "${data.pay_hint}"
+                },
+                "on-click-action": {
+                  "name": "data_exchange",
+                  "payload": {
+                    "go": "pending"
+                  }
+                }
+              },
+              {
+                "id": "revenue",
+                "main-content": {
+                  "title": "Revenue report",
+                  "description": "This month"
+                },
+                "on-click-action": {
+                  "name": "data_exchange",
+                  "payload": {
+                    "go": "revenue"
+                  }
+                }
+              },
+              {
+                "id": "review",
+                "main-content": {
+                  "title": "Workouts to review",
+                  "description": "${data.review_hint}"
+                },
+                "on-click-action": {
+                  "name": "data_exchange",
+                  "payload": {
+                    "go": "review"
+                  }
+                }
+              },
+              {
+                "id": "diets",
+                "main-content": {
+                  "title": "Diet plans",
+                  "description": "Drafts and sent"
+                },
+                "on-click-action": {
+                  "name": "data_exchange",
+                  "payload": {
+                    "go": "diets"
+                  }
+                }
+              },
+              {
+                "id": "pay",
+                "main-content": {
+                  "title": "Record payment",
+                  "description": "Paid or pending"
+                },
+                "on-click-action": {
+                  "name": "data_exchange",
+                  "payload": {
+                    "go": "pay_form"
+                  }
+                }
+              },
+              {
+                "id": "book",
+                "main-content": {
+                  "title": "Book session",
+                  "description": "Pick a free slot"
+                },
+                "on-click-action": {
+                  "name": "data_exchange",
+                  "payload": {
+                    "go": "book_form"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "CLIENTS",
+      "title": "Clients",
+      "data": {
+        "clients": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              }
+            }
+          },
+          "__example__": [
+            {
+              "id": "c1",
+              "title": "Sadiq",
+              "description": "Active · 9 sessions left"
+            }
+          ]
+        },
+        "summary": {
+          "type": "string",
+          "__example__": "7 clients, 6 active. Search by typing in the list."
+        }
+      },
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          {
+            "type": "TextBody",
+            "text": "${data.summary}"
+          },
+          {
+            "type": "Dropdown",
+            "name": "client",
+            "label": "Client",
+            "required": true,
+            "data-source": "${data.clients}"
+          },
+          {
+            "type": "Footer",
+            "label": "Open profile",
+            "on-click-action": {
+              "name": "data_exchange",
+              "payload": {
+                "go": "client",
+                "client_id": "${form.client}"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "CLIENT",
+      "title": "Client profile",
+      "data": {
+        "client_id": {
+          "type": "string",
+          "__example__": "c1"
+        },
+        "profile": {
+          "type": "string",
+          "__example__": "# Sadiq\n**Active** · ID 5A619378"
+        }
+      },
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          {
+            "type": "RichText",
+            "text": "${data.profile}"
+          },
+          {
+            "type": "Footer",
+            "label": "Records & actions",
+            "on-click-action": {
+              "name": "data_exchange",
+              "payload": {
+                "go": "client_menu",
+                "client_id": "${data.client_id}"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "CLIENT_MENU",
+      "title": "Records & actions",
+      "data": {
+        "client_id": {
+          "type": "string",
+          "__example__": "c1"
+        },
+        "pay_hint": {
+          "type": "string",
+          "__example__": "Paid USD 500 · USD 2"
+        },
+        "book_hint": {
+          "type": "string",
+          "__example__": "Next: Tue 15 Dec 7:0"
+        }
+      },
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          {
+            "type": "NavigationList",
+            "name": "client_nav",
+            "list-items": [
+              {
+                "id": "payments",
+                "main-content": {
+                  "title": "Payment history",
+                  "description": "${data.pay_hint}"
+                },
+                "on-click-action": {
+                  "name": "data_exchange",
+                  "payload": {
+                    "go": "c_payments",
+                    "client_id": "${data.client_id}"
+                  }
+                }
+              },
+              {
+                "id": "bookings",
+                "main-content": {
+                  "title": "Bookings",
+                  "description": "${data.book_hint}"
+                },
+                "on-click-action": {
+                  "name": "data_exchange",
+                  "payload": {
+                    "go": "c_bookings",
+                    "client_id": "${data.client_id}"
+                  }
+                }
+              },
+              {
+                "id": "workouts",
+                "main-content": {
+                  "title": "Workout history",
+                  "description": "Sets and plans"
+                },
+                "on-click-action": {
+                  "name": "data_exchange",
+                  "payload": {
+                    "go": "c_workouts",
+                    "client_id": "${data.client_id}"
+                  }
+                }
+              },
+              {
+                "id": "progress",
+                "main-content": {
+                  "title": "Progress report",
+                  "description": "Weight, PRs, form"
+                },
+                "on-click-action": {
+                  "name": "data_exchange",
+                  "payload": {
+                    "go": "c_progress",
+                    "client_id": "${data.client_id}"
+                  }
+                }
+              },
+              {
+                "id": "diet",
+                "main-content": {
+                  "title": "Diet plan",
+                  "description": "Nutrition plan"
+                },
+                "on-click-action": {
+                  "name": "data_exchange",
+                  "payload": {
+                    "go": "c_diet",
+                    "client_id": "${data.client_id}"
+                  }
+                }
+              },
+              {
+                "id": "videos",
+                "main-content": {
+                  "title": "Video analysis",
+                  "description": "Scores, feedback"
+                },
+                "on-click-action": {
+                  "name": "data_exchange",
+                  "payload": {
+                    "go": "c_videos",
+                    "client_id": "${data.client_id}"
+                  }
+                }
+              },
+              {
+                "id": "pay",
+                "main-content": {
+                  "title": "Record payment",
+                  "description": "For this client"
+                },
+                "on-click-action": {
+                  "name": "data_exchange",
+                  "payload": {
+                    "go": "pay_form",
+                    "client_id": "${data.client_id}"
+                  }
+                }
+              },
+              {
+                "id": "book",
+                "main-content": {
+                  "title": "Book session",
+                  "description": "For this client"
+                },
+                "on-click-action": {
+                  "name": "data_exchange",
+                  "payload": {
+                    "go": "book_form",
+                    "client_id": "${data.client_id}"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "PICK",
+      "title": "Choose",
+      "data": {
+        "heading": {
+          "type": "string",
+          "__example__": "Today's sessions"
+        },
+        "intro": {
+          "type": "string",
+          "__example__": "Tap a session to mark attendance."
+        },
+        "kind": {
+          "type": "string",
+          "__example__": "booking"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              }
+            }
+          },
+          "__example__": [
+            {
+              "id": "b1",
+              "title": "Sadiq",
+              "description": "Tue 15 Dec at 7:00 AM"
+            }
+          ]
+        },
+        "cta": {
+          "type": "string",
+          "__example__": "Open"
+        }
+      },
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          {
+            "type": "TextSubheading",
+            "text": "${data.heading}"
+          },
+          {
+            "type": "TextBody",
+            "text": "${data.intro}"
+          },
+          {
+            "type": "RadioButtonsGroup",
+            "name": "pick",
+            "label": "Select one",
+            "required": true,
+            "data-source": "${data.items}"
+          },
+          {
+            "type": "Footer",
+            "label": "${data.cta}",
+            "on-click-action": {
+              "name": "data_exchange",
+              "payload": {
+                "go": "pick",
+                "kind": "${data.kind}",
+                "id": "${form.pick}"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "DETAIL",
+      "title": "Details",
+      "data": {
+        "body": {
+          "type": "string",
+          "__example__": "# Payment history\n| Date | Amount | Status |\n|---|---|---|\n| 13 Dec | USD 500 | paid |"
+        },
+        "ref": {
+          "type": "string",
+          "__example__": "client:c1"
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              }
+            }
+          },
+          "__example__": [
+            {
+              "id": "close",
+              "title": "Close"
+            }
+          ]
+        }
+      },
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          {
+            "type": "RichText",
+            "text": "${data.body}"
+          },
+          {
+            "type": "RadioButtonsGroup",
+            "name": "action",
+            "label": "Next step",
+            "required": true,
+            "data-source": "${data.actions}"
+          },
+          {
+            "type": "Footer",
+            "label": "Continue",
+            "on-click-action": {
+              "name": "data_exchange",
+              "payload": {
+                "go": "detail_action",
+                "ref": "${data.ref}",
+                "action": "${form.action}"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "PAY_FORM",
+      "title": "Record payment",
+      "data": {
+        "clients": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            }
+          },
+          "__example__": [
+            {
+              "id": "c1",
+              "title": "Sadiq"
+            }
+          ]
+        },
+        "client_id": {
+          "type": "string",
+          "__example__": "c1"
+        },
+        "currencies": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            }
+          },
+          "__example__": [
+            {
+              "id": "USD",
+              "title": "USD"
+            }
+          ]
+        },
+        "currency": {
+          "type": "string",
+          "__example__": "USD"
+        }
+      },
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          {
+            "type": "Dropdown",
+            "name": "client",
+            "label": "Client",
+            "required": true,
+            "data-source": "${data.clients}",
+            "init-value": "${data.client_id}"
+          },
+          {
+            "type": "TextInput",
+            "name": "amount",
+            "label": "Amount",
+            "input-type": "number",
+            "required": true,
+            "helper-text": "Number only, e.g. 500"
+          },
+          {
+            "type": "Dropdown",
+            "name": "currency",
+            "label": "Currency",
+            "required": true,
+            "data-source": "${data.currencies}",
+            "init-value": "${data.currency}"
+          },
+          {
+            "type": "RadioButtonsGroup",
+            "name": "status",
+            "label": "Status",
+            "required": true,
+            "init-value": "paid",
+            "data-source": [
+              {
+                "id": "paid",
+                "title": "Paid"
+              },
+              {
+                "id": "pending",
+                "title": "Pending"
+              }
+            ]
+          },
+          {
+            "type": "Dropdown",
+            "name": "method",
+            "label": "Method (if paid)",
+            "required": false,
+            "data-source": [
+              {
+                "id": "cash",
+                "title": "Cash"
+              },
+              {
+                "id": "bank_transfer",
+                "title": "Bank transfer"
+              },
+              {
+                "id": "card",
+                "title": "Card"
+              },
+              {
+                "id": "other",
+                "title": "Other"
+              }
+            ]
+          },
+          {
+            "type": "DatePicker",
+            "name": "due",
+            "label": "Due date (if pending)",
+            "required": false
+          },
+          {
+            "type": "Dropdown",
+            "name": "sessions",
+            "label": "Sessions bought",
+            "required": false,
+            "data-source": [
+              {
+                "id": "0",
+                "title": "None"
+              },
+              {
+                "id": "5",
+                "title": "5 sessions"
+              },
+              {
+                "id": "10",
+                "title": "10 sessions"
+              },
+              {
+                "id": "12",
+                "title": "12 sessions"
+              },
+              {
+                "id": "20",
+                "title": "20 sessions"
+              }
+            ]
+          },
+          {
+            "type": "Footer",
+            "label": "Save payment",
+            "on-click-action": {
+              "name": "data_exchange",
+              "payload": {
+                "go": "pay_submit",
+                "client_id": "${form.client}",
+                "amount": "${form.amount}",
+                "currency": "${form.currency}",
+                "status": "${form.status}",
+                "method": "${form.method}",
+                "due": "${form.due}",
+                "sessions": "${form.sessions}"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "BOOK_FORM",
+      "title": "Book session",
+      "data": {
+        "clients": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            }
+          },
+          "__example__": [
+            {
+              "id": "c1",
+              "title": "Sadiq"
+            }
+          ]
+        },
+        "client_id": {
+          "type": "string",
+          "__example__": "c1"
+        },
+        "min_date": {
+          "type": "string",
+          "__example__": "2026-12-13"
+        },
+        "max_date": {
+          "type": "string",
+          "__example__": "2027-03-13"
+        },
+        "slots": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            }
+          },
+          "__example__": [
+            {
+              "id": "07:00",
+              "title": "7:00 AM"
+            }
+          ]
+        },
+        "slots_visible": {
+          "type": "boolean",
+          "__example__": false
+        },
+        "slots_hint": {
+          "type": "string",
+          "__example__": "Pick a date to see free slots."
+        },
+        "durations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            }
+          },
+          "__example__": [
+            {
+              "id": "60",
+              "title": "60 min"
+            }
+          ]
+        },
+        "duration": {
+          "type": "string",
+          "__example__": "60"
+        }
+      },
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          {
+            "type": "Dropdown",
+            "name": "client",
+            "label": "Client",
+            "required": true,
+            "data-source": "${data.clients}",
+            "init-value": "${data.client_id}"
+          },
+          {
+            "type": "DatePicker",
+            "name": "date",
+            "label": "Date",
+            "required": true,
+            "min-date": "${data.min_date}",
+            "max-date": "${data.max_date}",
+            "on-select-action": {
+              "name": "data_exchange",
+              "payload": {
+                "go": "book_slots",
+                "date": "${form.date}",
+                "client_id": "${form.client}"
+              }
+            }
+          },
+          {
+            "type": "TextCaption",
+            "text": "${data.slots_hint}"
+          },
+          {
+            "type": "Dropdown",
+            "name": "time",
+            "label": "Free slot",
+            "required": true,
+            "visible": "${data.slots_visible}",
+            "data-source": "${data.slots}"
+          },
+          {
+            "type": "Dropdown",
+            "name": "minutes",
+            "label": "Length",
+            "required": true,
+            "data-source": "${data.durations}",
+            "init-value": "${data.duration}"
+          },
+          {
+            "type": "RadioButtonsGroup",
+            "name": "repeat",
+            "label": "Repeat",
+            "required": true,
+            "init-value": "0",
+            "data-source": [
+              {
+                "id": "0",
+                "title": "Just this once"
+              },
+              {
+                "id": "4",
+                "title": "Weekly for 4 weeks"
+              },
+              {
+                "id": "8",
+                "title": "Weekly for 8 weeks"
+              },
+              {
+                "id": "12",
+                "title": "Weekly for 12 weeks"
+              }
+            ]
+          },
+          {
+            "type": "Footer",
+            "label": "Book session",
+            "on-click-action": {
+              "name": "data_exchange",
+              "payload": {
+                "go": "book_submit",
+                "client_id": "${form.client}",
+                "date": "${form.date}",
+                "time": "${form.time}",
+                "minutes": "${form.minutes}",
+                "repeat": "${form.repeat}"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "ATTEND",
+      "title": "Attendance",
+      "data": {
+        "booking_id": {
+          "type": "string",
+          "__example__": "b1"
+        },
+        "body": {
+          "type": "string",
+          "__example__": "## Sadiq\nTue 15 Dec at 7:00 AM"
+        }
+      },
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          {
+            "type": "RichText",
+            "text": "${data.body}"
+          },
+          {
+            "type": "RadioButtonsGroup",
+            "name": "outcome",
+            "label": "How did it go?",
+            "required": true,
+            "data-source": [
+              {
+                "id": "attended",
+                "title": "Attended",
+                "description": "Deducts one session"
+              },
+              {
+                "id": "no_show",
+                "title": "No-show"
+              }
+            ]
+          },
+          {
+            "type": "Footer",
+            "label": "Save",
+            "on-click-action": {
+              "name": "data_exchange",
+              "payload": {
+                "go": "attend_submit",
+                "booking_id": "${data.booking_id}",
+                "outcome": "${form.outcome}"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "DONE",
+      "title": "Done",
+      "terminal": true,
+      "success": true,
+      "data": {
+        "body": {
+          "type": "string",
+          "__example__": "## Saved\nUSD 500 received from **Sadiq**."
+        }
+      },
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          {
+            "type": "RichText",
+            "text": "${data.body}"
+          },
+          {
+            "type": "Footer",
+            "label": "Close",
+            "on-click-action": {
+              "name": "complete",
+              "payload": {
+                "result": "done"
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
