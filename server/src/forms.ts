@@ -3,6 +3,7 @@ import { db } from './clients.js';
 import { availableSlots } from './services.js';
 import { fmtMoney } from './time.js';
 import { B, buttons, list, matchClients, owned, planDetail, runTool, shortId, text } from './clientMenu.js';
+import { type Details, extractDetails, parseAddClient, yesNo } from './smartText.js';
 
 /*
  * Guided forms: multi-step operations (add client, record payment, book session, update
@@ -43,8 +44,9 @@ export const formActive = (phone: string) => {
 // ------------------------------------------------------------------ parsers
 
 const num = (input: string, what = 'a number') => {
-  const n = Number(input.replace(/[^\d.]/g, ''));
-  if (!input.match(/\d/) || !Number.isFinite(n) || n <= 0) throw new Error(`Please type ${what}, e.g. 500.`);
+  const m = input.match(/(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?\s*(k\b)?/i);
+  const n = m ? Number(m[1].replace(/,/g, '') + (m[2] ? `.${m[2]}` : '')) * (m[3] ? 1000 : 1) : NaN;
+  if (!m || !Number.isFinite(n) || n <= 0) throw new Error(`Please type ${what}, e.g. 500.`);
   return n;
 };
 const int = (input: string, min: number, max: number) => {
@@ -53,6 +55,8 @@ const int = (input: string, min: number, max: number) => {
   return { value: n, label: String(n) };
 };
 const phoneNumber = (input: string) => {
+  const found = extractDetails(input).phone; // "+44 7700 900123, 10 sessions…" → just the number
+  if (found) return { value: found, label: found };
   const digits = input.replace(/\D/g, '');
   if (digits.length < 8 || digits.length > 15) throw new Error('Please type the full WhatsApp number with country code, e.g. +44 7700 900123.');
   return { value: `+${digits}`, label: `+${digits}` };
@@ -114,7 +118,7 @@ const currencyStep = (when: (d: Data) => boolean): Step => ({
     typed: 'code',
   }),
   parse: (input) => {
-    const c = input.trim().toUpperCase();
+    const c = extractDetails(input).currency ?? input.trim().toUpperCase();
     if (!/^[A-Z]{3}$/.test(c)) throw new Error('Please type a 3-letter currency code, e.g. USD.');
     return { value: c, label: c };
   },
@@ -154,24 +158,44 @@ const FORMS: Record<string, Form> = {
       },
       {
         key: 'phone', label: 'WhatsApp',
-        prompt: () => ({ question: "What's their WhatsApp number (with country code)?\nTap *Skip* if you don't have it yet.", typed: 'number', skippable: true }),
+        prompt: (d) => ({ question: `What's *${d.name}*'s WhatsApp number (with country code)?\n_Type *skip* if you don't have it yet._`, typed: 'number', skippable: true }),
         parse: phoneNumber,
       },
-      { key: 'sessions', label: 'Package', prompt: () => ({ question: 'How many sessions did they buy?', options: sessionsOpts, typed: 'number' }), parse: sessionsParse },
-      { key: 'amount', label: 'Amount', when: (d) => d.sessions > 0, prompt: () => ({ question: 'How much for the package? (number only)', typed: 'amount' }), parse: (i) => ({ value: num(i, 'the amount'), label: String(num(i)) }) },
-      currencyStep((d) => d.amount > 0),
-      { key: 'status', label: 'Payment', when: (d) => d.amount > 0, prompt: () => ({ question: 'Has it been paid?', options: [{ value: 'paid', title: '✅ Paid' }, { value: 'pending', title: '⏳ Not yet' }] }) },
-      { key: 'method', label: 'Method', when: (d) => d.status === 'paid', prompt: () => ({ question: 'How did they pay?', options: METHODS }) },
       {
-        key: 'goal', label: 'Goal',
-        prompt: () => ({ question: "What's their main goal? Tap or type it.", options: ['Fat loss', 'Muscle gain', 'Strength', 'General fitness', 'Mobility & rehab'].map((g) => ({ value: g, title: g })), typed: 'goal', skippable: true }),
-        parse: (i) => ({ value: i.trim().slice(0, 200), label: i.trim().slice(0, 200) }),
+        key: 'package', label: 'Package',
+        prompt: () => ({ question: 'What package did they buy?\n_e.g. *12 sessions, 2000 USD, paid cash* — or type *skip*._', typed: 'package', skippable: true }),
+        parse: (input, d, t) => {
+          const x = extractDetails(input);
+          if (x.sessions !== undefined && x.amount === undefined) {
+            // "10 sessions 500": the other number is the price.
+            const other = input.replace(/\b\d{1,3}\s*(?:pt\s+)?(?:sessions?|classes|class)\b/i, ' ').match(/(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?\s*(k\b)?/i);
+            if (other) x.amount = Number(other[1].replace(/,/g, '') + (other[2] ? `.${other[2]}` : '')) * (other[3] ? 1000 : 1);
+          }
+          if (x.sessions === undefined && x.amount === undefined) {
+            if (/^\s*\d{1,3}\s*$/.test(input)) x.sessions = Number(input.trim());
+            else throw new Error('I couldn\'t find the sessions or the price. Try *10 sessions, 500 USD, paid*.');
+          }
+          applyDetails(d, x, t, true);
+          return { value: d.package, label: d.packageLabel };
+        },
+      },
+      {
+        key: 'status', label: 'Payment', when: (d) => d.amount > 0,
+        prompt: (d, t) => ({ question: `Has the ${fmtMoney(d.amount, d.currency ?? t.default_currency)} been paid?`, options: [{ value: 'paid', title: '✅ Paid' }, { value: 'pending', title: '⏳ Not yet' }] }),
+        parse: (input, d) => {
+          const yn = yesNo(input);
+          if (yn === null) throw new Error('Please reply *yes* or *no*.');
+          const x = extractDetails(input);
+          if (x.method) d.method = x.method;
+          return yn ? { value: 'paid', label: `Paid${x.method ? ` (${x.method.replace('_', ' ')})` : ''}` } : { value: 'pending', label: 'Not paid yet' };
+        },
       },
     ],
     async submit(d, t, phone) {
       const r = await runTool(t, phone, 'create_client', {
         full_name: d.name, phone: d.phone ?? undefined, sessions: d.sessions || undefined, amount: d.amount ?? undefined,
         currency: d.currency ?? undefined, paid: d.status ? d.status === 'paid' : undefined, method: d.method ?? undefined, goals: d.goal ?? undefined,
+        physical_limitations: d.limitations ?? undefined,
       });
       if (r?.warning) {
         const id = r.warning.match(/client_id ([0-9a-f-]{36})/)?.[1];
@@ -387,7 +411,8 @@ const applicable = (form: Form, i: number, d: Data) => !form.steps[i].when || fo
 
 function nextStep(form: Form, from: number, d: Data) {
   let i = from;
-  while (i < form.steps.length && !applicable(form, i, d)) i++;
+  // Steps already answered (e.g. several details given in one message) are skipped.
+  while (i < form.steps.length && (!applicable(form, i, d) || d[form.steps[i].key] !== undefined)) i++;
   return i; // === steps.length → confirmation
 }
 
@@ -410,7 +435,8 @@ async function render(t: Trainer, phone: string, s: State, error?: string) {
     { id: 'fm_cancel', title: '✖ Cancel' },
   ];
   const opts = p.options ?? [];
-  if (!opts.length) return buttons(t, phone, body, nav.slice(0, 3), header, footer);
+  // Typed answers: a plain message, like a person asking. (skip / back / cancel can be typed.)
+  if (!opts.length) return text(t, phone, body);
   if (opts.length + nav.length <= 3) {
     return buttons(t, phone, body, [...opts.map((o, i) => ({ id: `fm_opt_${step.key}_${i}`, title: o.title })), ...nav], header, footer);
   }
@@ -431,6 +457,8 @@ async function renderConfirm(t: Trainer, phone: string, s: State) {
   const lines = form.steps
     .filter((st, i) => applicable(form, i, s.data) && s.data[st.key] != null && s.data[st.key] !== '')
     .map((st) => `• ${st.label}: *${s.data[`${st.key}Label`] ?? s.data[st.key]}*`);
+  if (s.data.goal) lines.push(`• Goal: *${s.data.goal}*`);
+  if (s.data.limitations) lines.push(`• Limitations: *${s.data.limitations}*`);
   return buttons(t, phone, `Please check:\n\n${lines.join('\n')}\n\nSave this?`, [
     { id: 'fm_ok', title: '✅ Confirm' },
     { id: 'fm_back', title: '↩ Back' },
@@ -447,6 +475,35 @@ function setValue(s: State, key: string, value: any, label?: string) {
   s.data[`${key}Label`] = label ?? (value == null ? undefined : String(value));
 }
 
+const p0skippable = (p: Prompt) => !!p.skippable;
+const pkgLabel = (d: Data, t: Trainer) =>
+  [d.sessions ? `${d.sessions} sessions` : d.sessions === 0 ? 'No sessions' : '', d.amount ? fmtMoney(d.amount, d.currency ?? t.default_currency) : '']
+    .filter(Boolean).join(' · ') || 'None';
+
+/** Copies details recognised in free text into the add-client form, without overwriting answers. */
+function applyDetails(d: Data, x: Details, t: Trainer, force = false) {
+  const set = (k: string, v: any, label?: string) => {
+    if (v === undefined || (!force && d[k] !== undefined)) return;
+    d[k] = v;
+    d[`${k}Label`] = label ?? String(v);
+  };
+  if (x.phone) set('phone', x.phone);
+  if (x.sessions !== undefined || x.amount !== undefined) {
+    if (force || d.package === undefined) {
+      d.sessions = x.sessions ?? d.sessions;
+      d.amount = x.amount ?? d.amount;
+      d.currency = x.currency ?? d.currency ?? (d.amount ? t.default_currency : undefined);
+      d.package = true;
+      d.packageLabel = pkgLabel(d, t);
+    }
+  } else if (x.currency && d.amount) d.currency = x.currency;
+  if (x.status) set('status', x.status, x.status === 'paid' ? `Paid${x.method ? ` (${x.method.replace('_', ' ')})` : ''}` : 'Not paid yet');
+  if (x.method) d.method = d.method ?? x.method;
+  if (x.goal) d.goal = d.goal ?? x.goal;
+  if (x.limitations) d.limitations = d.limitations ?? x.limitations;
+  if (d.package) d.packageLabel = pkgLabel(d, t);
+}
+
 async function advance(t: Trainer, phone: string, s: State) {
   const form = FORMS[s.kind];
   s.history.push(s.step);
@@ -457,15 +514,17 @@ async function advance(t: Trainer, phone: string, s: State) {
   await render(t, phone, s);
 }
 
-export async function startForm(t: Trainer, phone: string, kind: string, clientId?: string, prefillName?: string): Promise<string | null> {
+export async function startForm(t: Trainer, phone: string, kind: string, clientId?: string, said?: string): Promise<string | null> {
   const form = FORMS[kind];
   if (!form) return null;
   const s: State = { kind, step: 0, data: {}, history: [], at: Date.now() };
-  if (prefillName && kind === 'client') {
-    // "Add Musa": the name is known, start at the next question.
-    setValue(s, 'name', prefillName, prefillName);
-    s.history.push(0);
-    s.step = nextStep(form, 1, s.data);
+  // "Add new client Qasim +91…, 10 sessions 500 usd paid": fill everything that was said.
+  const cmd = kind === 'client' && said ? parseAddClient(said) : null;
+  if (cmd) {
+    applyDetails(s.data, cmd.details, t);
+    if (cmd.name) setValue(s, 'name', cmd.name, cmd.name);
+    s.step = nextStep(form, 0, s.data);
+    if (s.step > 0) s.history.push(0);
   }
   if (clientId && form.steps[0].key === 'client') {
     const c = await owned('clients', t.id, clientId, 'id, full_name');
@@ -535,7 +594,15 @@ export async function handleForm(t: Trainer, phone: string, msg: { text?: string
 
   // Confirmation
   if (st.step >= form.steps.length) {
-    if (id !== 'fm_ok' && !/^(yes|y|ok|confirm|save)$/i.test(raw)) {
+    if (id !== 'fm_ok' && !/^(confirm|save|save it)$/i.test(raw) && yesNo(raw) !== true) {
+      // A correction typed at the summary ("phone +91…", "10 sessions 800 usd") updates it.
+      const fix = st.kind === 'client' && raw ? extractDetails(raw) : {};
+      if (Object.keys(fix).length) applyDetails(st.data, fix, t, true);
+      if (yesNo(raw) === false) {
+        states.delete(phone);
+        await buttons(t, phone, `✖ ${form.title.replace(/^\S+\s/, '')} cancelled. Nothing was saved.`, [{ id: 'cm_quick', title: '⚡ Quick actions' }, B.home]);
+        return 'Form cancelled.';
+      }
       await renderConfirm(t, phone, st);
       return 'Form: waiting for confirmation.';
     }
@@ -560,7 +627,7 @@ export async function handleForm(t: Trainer, phone: string, msg: { text?: string
   }
 
   const step = stepOf(st);
-  if (id === 'fm_skip') {
+  if (id === 'fm_skip' || (/^(skip|later|none|nothing|no number|na|n\/a)$/i.test(raw) && p0skippable(await step.prompt(st.data, t)))) {
     setValue(st, step.key, null);
     await advance(t, phone, st);
     return `Form: skipped ${step.label}.`;
@@ -587,8 +654,14 @@ export async function handleForm(t: Trainer, phone: string, msg: { text?: string
   // Typed answer: an option number, an option title, or free input.
   // A bare number picks an option, except where the answer itself is a number (sessions, amount…).
   const byNumber = /^\d{1,2}$/.test(raw) && (!step.parse || step.key === 'client') ? opts[Number(raw) - 1] : undefined;
-  const byTitle = opts.find((o) => optLabel(o).toLowerCase() === raw.toLowerCase());
-  const o = byNumber ?? byTitle;
+  const low = raw.toLowerCase();
+  const byTitle = opts.find((o) => optLabel(o).toLowerCase() === low);
+  // "yes paid" → Paid, "not yet" → Not yet / Pending; "tomorrow 5pm"-style partial titles.
+  const yn = opts.some((o) => o.value === 'paid') ? yesNo(raw) : null;
+  const byYesNo = yn === null ? undefined : opts.find((o) => o.value === (yn ? 'paid' : 'pending'));
+  const loose = low.length >= 3 ? opts.filter((o) => { const l = optLabel(o).toLowerCase(); return l.startsWith(low) || low.includes(l); }) : [];
+  const o = byNumber ?? byTitle ?? byYesNo ?? (loose.length === 1 ? loose[0] : undefined);
+  if (o && st.kind === 'client') applyDetails(st.data, extractDetails(raw), t);
   if (o) {
     setValue(st, step.key, optValue(o), optLabel(o));
     await advance(t, phone, st);
@@ -601,6 +674,8 @@ export async function handleForm(t: Trainer, phone: string, msg: { text?: string
   try {
     const v = await step.parse(raw, st.data, t);
     setValue(st, step.key, v.value, v.label);
+    // Extra details in the same message ("+91…, 12 sessions, paid") fill the later questions.
+    if (st.kind === 'client' && step.key !== 'name') applyDetails(st.data, extractDetails(raw), t);
   } catch (e) {
     st.at = Date.now();
     await render(t, phone, st, (e as Error).message);
@@ -610,21 +685,11 @@ export async function handleForm(t: Trainer, phone: string, msg: { text?: string
   return `Form: ${step.label} = ${st.data[`${step.key}Label`]}.`;
 }
 
-const NOT_NAMES = /\b(note|notes|workout|workouts|exercise|exercises|weight|invoice|meal|meals|progress|photo|photos|clients|attendance|reminders|payment|paid|session|sessions|measurement|goal|set|sets|plan|diet|video|reminder|booking|to|for|at|on|kg|cm|usd|aed|gbp|eur|inr|pkr)\b|\d/i;
-/** "Add Musa" / "add client Musa Khan" → "Musa" / "Musa Khan". Anything with details (amounts, dates, notes) goes to the AI. */
-export function addClientName(text: string): string | null {
-  const m = text.trim().replace(/[.!?]+$/, '').match(/^(?:add|new)\s+(?:a\s+)?(?:new\s+)?(?:client\s+)?([\p{L}][\p{L}' .-]{0,39})$/iu);
-  if (!m) return null;
-  const name = m[1].trim().replace(/\s+/g, ' ');
-  if (NOT_NAMES.test(name) || name.split(' ').length > 4 || /^(a|new|client)$/i.test(name)) return null;
-  return name.replace(/\b\p{L}/gu, (ch) => ch.toUpperCase());
-}
-
 /** Plain phrases that open a form ("add client", "record payment", "book session"…). */
 export function formIntent(text: string): string | null {
   const t = text.trim().toLowerCase().replace(/[.!?]+$/, '');
   if (/^(add|new|create)\s+(a\s+)?(new\s+)?client$/.test(t)) return 'client';
-  if (addClientName(text)) return 'client';
+  if (parseAddClient(text)) return 'client';
   if (/^(record|add|log|new)\s+(a\s+)?payment$/.test(t)) return 'payment';
   if (/^(book|schedule|new)\s+(a\s+)?session$/.test(t)) return 'booking';
   if (/^(update|edit|change)\s+(client\s+)?(details|client|profile)$/.test(t)) return 'update';

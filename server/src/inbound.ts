@@ -6,7 +6,7 @@ import { needsOnboarding, onboardingPrompt, onboardingTools } from './agent/onbo
 import { clientSystemPrompt, trainerSystemPrompt } from './agent/prompts.js';
 import { rememberExchange, runAgent, type Ctx } from './agent/runtime.js';
 import { handleTrainerMenu, menuNumber } from './clientMenu.js';
-import { addClientName, formActive, formIntent, handleForm, startForm } from './forms.js';
+import { formActive, formIntent, handleForm, startForm } from './forms.js';
 import { trainerTools } from './agent/trainerTools.js';
 import { logOutbound, notifyTrainer } from './services.js';
 import { downloadMedia, markRead, sendText, type InboundMessage } from './whatsapp.js';
@@ -112,6 +112,7 @@ export async function handleInbound(msg: InboundMessage) {
   const patch: Record<string, unknown> = {};
 
   if (msg.mediaId && ['audio', 'video', 'image', 'document'].includes(msg.type)) {
+   try {
     const { data, mimeType } = await downloadMedia(msg.mediaId);
     const base = mimeType.split(';')[0];
     const bucket = msg.type === 'audio' ? 'voice-notes' : msg.type === 'video' || base.startsWith('video/') ? 'client-videos' : 'client-images';
@@ -138,6 +139,18 @@ export async function handleInbound(msg: InboundMessage) {
         text = `[The client sent a photo; it was saved to their folder.] ${msg.caption ?? ''}`;
       }
     }
+   } catch (e: any) {
+    // Never fail silently: tell the sender what happened.
+    console.error('media failed', msg.id, e?.status ?? '', e?.message?.slice(0, 300));
+    if (Object.keys(patch).length) await db.from('whatsapp_messages').update(patch).eq('id', logged.data.id);
+    const what = msg.type === 'audio' ? 'voice note' : msg.type;
+    const why = e?.status === 429 ? ' (the speech-to-text service has reached its limit for now)' : '';
+    const t = role === 'trainer'
+      ? `⚠️ I couldn't read that ${what}${why}. Please type it, or try again in a minute.`
+      : `⚠️ Sorry, I couldn't receive that ${what}. Please try again, or type your message.`;
+    await logOutbound(trainer.id, client?.id ?? null, msg.from, t, await sendText(msg.from, t));
+    return;
+   }
   }
   if (msg.type === 'other') text = '[Unsupported message type]';
   if (Object.keys(patch).length) await db.from('whatsapp_messages').update(patch).eq('id', logged.data.id);
@@ -149,14 +162,17 @@ export async function handleInbound(msg: InboundMessage) {
 
   // Client directory / profile cards: list taps, menu numbers and "open <client>" are
   // answered directly (no AI), using the client id carried in the tapped option.
-  if (role === 'trainer' && msg.type !== 'audio') {
-    const typed = msg.type === 'text' || msg.type === 'interactive' ? text : undefined;
+  if (role === 'trainer') {
+    // Voice notes count as typed: "add new client Qasim" or a form answer works spoken too.
+    const spoken = msg.type === 'audio' ? String(patch.transcript ?? '').trim() : '';
+    const typed = msg.type === 'text' || msg.type === 'interactive' ? text : spoken || undefined;
     // Inside a form, typed numbers are answers ("10 sessions"); elsewhere "2" picks option 2 of the last menu.
-    const replyId = msg.replyId ?? (formActive(msg.from) ? undefined : menuNumber(msg.from, typed));
-    const intent = !replyId && typed && !formActive(msg.from) ? formIntent(typed) : null;
+    const replyId = msg.replyId ?? (formActive(msg.from) || spoken ? undefined : menuNumber(msg.from, typed));
+    // A new command ("add new client Ali") starts that form, even in the middle of another one.
+    const intent = !replyId && typed ? formIntent(typed) : null;
     const shown =
+      (intent && intent !== 'quick' ? await startForm(trainer, msg.from, intent, undefined, typed) : null) ??
       (await handleForm(trainer, msg.from, { text: typed, replyId })) ??
-      (intent && intent !== 'quick' ? await startForm(trainer, msg.from, intent, undefined, intent === 'client' && typed ? addClientName(typed) ?? undefined : undefined) : null) ??
       (await handleTrainerMenu(trainer, msg.from, { text: typed, replyId: replyId ?? (intent === 'quick' ? 'cm_quick' : undefined) }));
     if (shown) {
       await rememberExchange(msg.from, ctx, 'trainer', text || `[tapped ${msg.replyId}]`, `[${shown}]`);

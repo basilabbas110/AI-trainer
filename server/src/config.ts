@@ -21,7 +21,7 @@ export const config = {
     // Any OpenAI-compatible API, e.g. Groq: https://api.groq.com/openai/v1
     baseURL: optional('OPENAI_BASE_URL'),
     model: optional('OPENAI_MODEL') ?? 'gpt-4.1',
-    transcribeModel: optional('OPENAI_TRANSCRIBE_MODEL') ?? 'gpt-4o-mini-transcribe',
+    transcribeModel: optional('OPENAI_TRANSCRIBE_MODEL') ?? (/groq\.com/.test(process.env.OPENAI_BASE_URL ?? '') ? 'whisper-large-v3-turbo' : 'gpt-4o-mini-transcribe'),
   },
 
   // Two WhatsApp providers: Whapi.Cloud (used when WHAPI_TOKEN is set) or Meta's Cloud API.
