@@ -26,6 +26,10 @@ SB = create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SERVICE_ROLE
 WA_TOKEN = os.environ.get("WHATSAPP_TOKEN")
 WA_PHONE_ID = os.environ.get("PHONE_NUMBER_ID") or os.environ.get("WHATSAPP_PHONE_NUMBER_ID")
 WA_VERSION = os.environ.get("WHATSAPP_API_VERSION", "v25.0")
+# WHATSAPP_PROVIDER=whapi sends through Whapi.Cloud instead of Meta's Cloud API.
+USE_WHAPI = os.environ.get("WHATSAPP_PROVIDER", "meta").strip().lower() == "whapi"
+WHAPI_TOKEN = os.environ.get("WHAPI_TOKEN")
+WHAPI_API_URL = os.environ.get("WHAPI_API_URL", "https://gate.whapi.cloud").rstrip("/")
 DASHBOARD_URL = os.environ.get("DASHBOARD_URL", "")
 POLL_SECONDS = float(os.environ.get("POLL_SECONDS", "5"))
 MODEL_VERSION = "mediapipe-pose-landmarker+heuristic-v1"
@@ -41,6 +45,18 @@ def send_whatsapp(to: str | None, text: str):
     if not to:
         return
     try:
+        if USE_WHAPI:
+            if not WHAPI_TOKEN:
+                return
+            r = requests.post(
+                f"{WHAPI_API_URL}/messages/text",
+                headers={"Authorization": f"Bearer {WHAPI_TOKEN}"},
+                json={"to": to.lstrip("+"), "body": text[:4000]},
+                timeout=20,
+            )
+            if not r.ok:
+                log("whatsapp send failed", r.status_code, r.text[:1000])
+            return
         if not (WA_TOKEN and WA_PHONE_ID):
             return
         r = requests.post(

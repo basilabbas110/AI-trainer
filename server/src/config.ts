@@ -5,6 +5,9 @@ function required(name: string): string {
 }
 const optional = (name: string) => process.env[name] || undefined;
 
+const PROVIDER = ((process.env.WHATSAPP_PROVIDER ?? 'meta').trim().toLowerCase() === 'whapi' ? 'whapi' : 'meta') as 'whapi' | 'meta';
+if (PROVIDER === 'whapi' && !process.env.WHAPI_TOKEN) throw new Error('WHATSAPP_PROVIDER=whapi needs WHAPI_TOKEN');
+
 export const config = {
   port: Number(process.env.PORT ?? 8080),
   publicServerUrl: optional('PUBLIC_SERVER_URL') ?? 'http://localhost:8080',
@@ -24,12 +27,22 @@ export const config = {
     transcribeModel: optional('OPENAI_TRANSCRIBE_MODEL') ?? (/groq\.com/.test(process.env.OPENAI_BASE_URL ?? '') ? 'whisper-large-v3-turbo' : 'gpt-4o-mini-transcribe'),
   },
 
-  // Meta WhatsApp Cloud API. The short names (VERIFY_TOKEN, PHONE_NUMBER_ID, APP_SECRET) are
-  // preferred; the older WHATSAPP_* names still work.
+  // WHATSAPP_PROVIDER=meta (default, official Cloud API) or whapi (Whapi.Cloud).
+  // Meta: the short names (VERIFY_TOKEN, PHONE_NUMBER_ID, APP_SECRET) are preferred;
+  // the older WHATSAPP_* names still work.
+  whapi: {
+    token: optional('WHAPI_TOKEN'),
+    apiUrl: (optional('WHAPI_API_URL') ?? 'https://gate.whapi.cloud').replace(/\/+$/, ''),
+    // Whapi does not sign webhooks: put ?secret=<this> on the webhook URL set in the Whapi panel.
+    webhookSecret: optional('WHAPI_WEBHOOK_SECRET'),
+  },
+
   whatsapp: {
-    token: required('WHATSAPP_TOKEN'),
-    phoneNumberId: optional('PHONE_NUMBER_ID') ?? required('WHATSAPP_PHONE_NUMBER_ID'),
-    verifyToken: optional('VERIFY_TOKEN') ?? required('WHATSAPP_VERIFY_TOKEN'),
+    provider: PROVIDER,
+    token: PROVIDER === 'meta' ? required('WHATSAPP_TOKEN') : optional('WHATSAPP_TOKEN') ?? '',
+    // Meta: the phone number id. Whapi: only used as the "to" number in the message log.
+    phoneNumberId: optional('PHONE_NUMBER_ID') ?? (PROVIDER === 'meta' ? required('WHATSAPP_PHONE_NUMBER_ID') : optional('WHATSAPP_PHONE_NUMBER_ID') ?? 'whapi'),
+    verifyToken: optional('VERIFY_TOKEN') ?? optional('WHATSAPP_VERIFY_TOKEN') ?? '',
     appSecret: optional('APP_SECRET') ?? optional('WHATSAPP_APP_SECRET'),
     apiVersion: optional('WHATSAPP_API_VERSION') ?? 'v25.0',
     // Approved message templates for messages sent outside the 24-hour window.

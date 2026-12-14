@@ -39,8 +39,8 @@ const verify = (c: any) => {
 // Status-only payloads (sent / delivered / read receipts) produce no messages and are ignored.
 const receive = async (c: any) => {
   const raw = await c.req.text();
-  if (!verifyWebhook(raw, c.req.header('x-hub-signature-256'))) {
-    console.warn('webhook: bad X-Hub-Signature-256 (check APP_SECRET)');
+  if (!verifyWebhook(raw, c.req.header('x-hub-signature-256'), c.req.query('secret'))) {
+    console.warn(`webhook: rejected (${config.whatsapp.provider === 'whapi' ? 'wrong ?secret= for WHAPI_WEBHOOK_SECRET' : 'bad X-Hub-Signature-256, check APP_SECRET'})`);
     return c.text('Bad signature', 401);
   }
   let payload: unknown;
