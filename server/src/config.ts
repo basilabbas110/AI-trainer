@@ -24,22 +24,14 @@ export const config = {
     transcribeModel: optional('OPENAI_TRANSCRIBE_MODEL') ?? (/groq\.com/.test(process.env.OPENAI_BASE_URL ?? '') ? 'whisper-large-v3-turbo' : 'gpt-4o-mini-transcribe'),
   },
 
-  // Two WhatsApp providers: Whapi.Cloud (used when WHAPI_TOKEN is set) or Meta's Cloud API.
-  whapi: {
-    token: optional('WHAPI_TOKEN'),
-    apiUrl: (optional('WHAPI_API_URL') ?? 'https://gate.whapi.cloud').replace(/\/+$/, ''),
-    // Whapi does not sign webhooks: put ?secret=<this> on the webhook URL set in the Whapi panel.
-    webhookSecret: optional('WHAPI_WEBHOOK_SECRET'),
-  },
-
+  // Meta WhatsApp Cloud API. The short names (VERIFY_TOKEN, PHONE_NUMBER_ID, APP_SECRET) are
+  // preferred; the older WHATSAPP_* names still work.
   whatsapp: {
-    provider: (optional('WHAPI_TOKEN') ? 'whapi' : 'meta') as 'whapi' | 'meta',
-    token: optional('WHAPI_TOKEN') ? optional('WHATSAPP_TOKEN') ?? '' : required('WHATSAPP_TOKEN'),
-    // Meta: the phone number id. Whapi: the bot's own number (only used for logging).
-    phoneNumberId: optional('WHAPI_TOKEN') ? optional('WHATSAPP_PHONE_NUMBER_ID') ?? 'whapi' : required('WHATSAPP_PHONE_NUMBER_ID'),
-    verifyToken: required('WHATSAPP_VERIFY_TOKEN'),
-    appSecret: optional('WHATSAPP_APP_SECRET'),
-    apiVersion: optional('WHATSAPP_API_VERSION') ?? 'v21.0',
+    token: required('WHATSAPP_TOKEN'),
+    phoneNumberId: optional('PHONE_NUMBER_ID') ?? required('WHATSAPP_PHONE_NUMBER_ID'),
+    verifyToken: optional('VERIFY_TOKEN') ?? required('WHATSAPP_VERIFY_TOKEN'),
+    appSecret: optional('APP_SECRET') ?? optional('WHATSAPP_APP_SECRET'),
+    apiVersion: optional('WHATSAPP_API_VERSION') ?? 'v25.0',
     // Approved message templates for messages sent outside the 24-hour window.
     // Each template takes the full reminder text as its single {{1}} body parameter.
     reminderTemplate: optional('WHATSAPP_REMINDER_TEMPLATE'),
@@ -48,7 +40,7 @@ export const config = {
 
   // WhatsApp Flows (Meta Cloud API only). See server/flows/README.md.
   flows: {
-    businessAccountId: optional('WHATSAPP_BUSINESS_ACCOUNT_ID'),
+    businessAccountId: optional('WHATSAPP_BUSINESS_ACCOUNT_ID') ?? optional('WABA_ID'),
     crmFlowId: optional('WHATSAPP_CRM_FLOW_ID'),
     mode: (optional('WHATSAPP_FLOW_MODE') ?? 'published') as 'draft' | 'published',
     privateKey: optional('WHATSAPP_FLOW_PRIVATE_KEY'), // PEM (\n-escaped) or base64 of the PEM

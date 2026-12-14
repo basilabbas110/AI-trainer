@@ -9,7 +9,7 @@ import { type Details, extractDetails, parseAddClient, yesNo } from './smartText
  * Guided forms: multi-step operations (add client, record payment, book session, update
  * details, create workout plan) built from interactive lists and reply buttons.
  *
- * This is the Whapi-compatible equivalent of WhatsApp Flows: one question per message,
+ * A chat-style alternative to WhatsApp Flows: one question per message,
  * options as taps (typing is accepted too), Back / Skip / Cancel on every step and a
  * summary to confirm before anything is saved. Submitting calls the same tool handlers
  * the AI uses, so validation, clash checks and side effects are identical.

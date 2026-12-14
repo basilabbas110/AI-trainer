@@ -19,30 +19,44 @@ const app = new Hono();
 const corsOrigins = [config.dashboardUrl, 'http://localhost:5173', 'http://127.0.0.1:5173', ...(process.env.CORS_ORIGINS ?? '').split(',').map((o) => o.trim()).filter(Boolean)];
 app.use('/api/*', cors({ origin: corsOrigins, allowHeaders: ['Authorization', 'Content-Type'] }));
 
+app.get('/', (c) => c.text('OK'));
 app.get('/health', (c) => c.json({ ok: true }));
 
-// ----- WhatsApp Cloud API webhook -------------------------------------------
-app.get('/webhook/whatsapp', (c) => {
+// ----- WhatsApp Cloud API webhook (Meta) ------------------------------------
+// Registered at /webhook (set this as the Callback URL in Meta) and, for older
+// configurations, /webhook/whatsapp.
+
+// Verification: Meta calls GET with hub.mode, hub.verify_token and hub.challenge.
+const verify = (c: any) => {
   const mode = c.req.query('hub.mode');
   const token = c.req.query('hub.verify_token');
   const challenge = c.req.query('hub.challenge');
-  if (mode === 'subscribe' && token === config.whatsapp.verifyToken) return c.text(challenge ?? '');
+  if (mode === 'subscribe' && token && token === config.whatsapp.verifyToken) return c.text(challenge ?? '', 200);
   return c.text('Forbidden', 403);
-});
+};
 
-app.post('/webhook/whatsapp', async (c) => {
+// Messages: answer 200 at once (Meta retries slow webhooks), then process in the background.
+// Status-only payloads (sent / delivered / read receipts) produce no messages and are ignored.
+const receive = async (c: any) => {
   const raw = await c.req.text();
-  if (!verifyWebhook(raw, c.req.header('x-hub-signature-256'), c.req.query('secret'))) return c.text('Bad signature', 401);
+  if (!verifyWebhook(raw, c.req.header('x-hub-signature-256'))) {
+    console.warn('webhook: bad X-Hub-Signature-256 (check APP_SECRET)');
+    return c.text('Bad signature', 401);
+  }
   let payload: unknown;
   try {
     payload = JSON.parse(raw);
   } catch {
     return c.text('Bad JSON', 400);
   }
-  // Acknowledge immediately; Meta and Whapi retry if we take too long.
   for (const msg of parseWebhook(payload)) enqueue(msg);
-  return c.text('OK');
-});
+  return c.text('OK', 200);
+};
+
+app.get('/webhook', verify);
+app.post('/webhook', receive);
+app.get('/webhook/whatsapp', verify);
+app.post('/webhook/whatsapp', receive);
 
 // ----- WhatsApp Flows data endpoint (Meta Cloud API) -------------------------
 app.post('/flows/endpoint', async (c) => {

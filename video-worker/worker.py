@@ -24,10 +24,8 @@ from analysis.pose import extract_pose, keyframes_b64, thumbnail_jpeg
 
 SB = create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SERVICE_ROLE_KEY"])
 WA_TOKEN = os.environ.get("WHATSAPP_TOKEN")
-WA_PHONE_ID = os.environ.get("WHATSAPP_PHONE_NUMBER_ID")
-WA_VERSION = os.environ.get("WHATSAPP_API_VERSION", "v21.0")
-WHAPI_TOKEN = os.environ.get("WHAPI_TOKEN")  # when set, messages go through Whapi.Cloud instead of Meta
-WHAPI_API_URL = os.environ.get("WHAPI_API_URL", "https://gate.whapi.cloud").rstrip("/")
+WA_PHONE_ID = os.environ.get("PHONE_NUMBER_ID") or os.environ.get("WHATSAPP_PHONE_NUMBER_ID")
+WA_VERSION = os.environ.get("WHATSAPP_API_VERSION", "v25.0")
 DASHBOARD_URL = os.environ.get("DASHBOARD_URL", "")
 POLL_SECONDS = float(os.environ.get("POLL_SECONDS", "5"))
 MODEL_VERSION = "mediapipe-pose-landmarker+heuristic-v1"
@@ -43,22 +41,16 @@ def send_whatsapp(to: str | None, text: str):
     if not to:
         return
     try:
-        if WHAPI_TOKEN:  # Whapi.Cloud
-            requests.post(
-                f"{WHAPI_API_URL}/messages/text",
-                headers={"Authorization": f"Bearer {WHAPI_TOKEN}"},
-                json={"to": to.lstrip("+"), "body": text[:4000]},
-                timeout=20,
-            ).raise_for_status()
-            return
         if not (WA_TOKEN and WA_PHONE_ID):
             return
-        requests.post(
+        r = requests.post(
             f"https://graph.facebook.com/{WA_VERSION}/{WA_PHONE_ID}/messages",
             headers={"Authorization": f"Bearer {WA_TOKEN}"},
             json={"messaging_product": "whatsapp", "to": to.lstrip("+"), "type": "text", "text": {"body": text[:4000]}},
             timeout=20,
-        ).raise_for_status()
+        )
+        if not r.ok:
+            log("whatsapp send failed", r.status_code, r.text[:1000])
     except Exception as e:  # noqa: BLE001
         log("whatsapp send failed", e)
 

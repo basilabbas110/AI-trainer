@@ -2,7 +2,7 @@
 
 `crm.flow.json` is a native WhatsApp Flow (Flow JSON 7.3, data API 3.0) backed by the
 endpoint `POST /flows/endpoint` (`src/flows/endpoint.ts`). Flows run only on Meta's
-WhatsApp Cloud API; with Whapi the bot keeps using interactive lists and buttons.
+WhatsApp Cloud API; until a Flow is published the bot uses interactive lists and buttons.
 
 ## Screens
 
@@ -21,7 +21,7 @@ WhatsApp Cloud API; with Whapi the bot keeps using interactive lists and buttons
 
 ## Requirements (Meta)
 
-1. A phone number on the **WhatsApp Cloud API** (a number connected to Whapi or the WhatsApp app can't be used at the same time).
+1. A phone number on the **WhatsApp Cloud API** (a number registered in the normal WhatsApp app can't be used at the same time).
 2. A verified Meta Business account, a Meta app connected to the WABA, and a **system user token** with `whatsapp_business_management` and `whatsapp_business_messaging`.
 3. This server on a **public HTTPS URL** (`PUBLIC_SERVER_URL`); Meta calls `/flows/endpoint`.
 
@@ -29,7 +29,6 @@ WhatsApp Cloud API; with Whapi the bot keeps using interactive lists and buttons
 
 ```
 # .env: WHATSAPP_TOKEN, WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_BUSINESS_ACCOUNT_ID, WHATSAPP_APP_SECRET, PUBLIC_SERVER_URL
-# and remove WHAPI_TOKEN so the server uses the Cloud API.
 cd server
 npx tsx --env-file=../.env scripts/flows-setup.ts            # key pair, public key upload, Flow created as DRAFT
 # add WHATSAPP_CRM_FLOW_ID (printed) and WHATSAPP_FLOW_MODE=draft to .env, restart, test with "menu"

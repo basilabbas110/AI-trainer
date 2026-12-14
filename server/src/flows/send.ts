@@ -7,7 +7,7 @@ import { flowReply } from './endpoint.js';
 /** Flows run only on the Meta Cloud API, with a created Flow and our private key in place. */
 export function flowsEnabled() {
   try {
-    return config.whatsapp.provider === 'meta' && !!config.flows.crmFlowId && !!flowPrivateKey();
+    return !!config.flows.crmFlowId && !!flowPrivateKey();
   } catch {
     return false;
   }

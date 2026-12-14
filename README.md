@@ -49,10 +49,23 @@ The migrations create five **private** storage buckets (`client-videos`, `voice-
 
 ## 2. WhatsApp (Meta Cloud API)
 
-1. Create a Meta app (type *Business*) and add the **WhatsApp** product. Add a phone number for the bot.
-2. Create a permanent token (Business Settings → System users) with `whatsapp_business_messaging` permission → `WHATSAPP_TOKEN`. Copy the *Phone number ID* → `WHATSAPP_PHONE_NUMBER_ID` and the app secret → `WHATSAPP_APP_SECRET`.
-3. Webhook: callback URL `https://YOUR-SERVER/webhook/whatsapp`, verify token = `WHATSAPP_VERIFY_TOKEN`, subscribe to **messages**.
-4. **Reminders outside the 24-hour window** need an approved template. Create a *Utility* template with a single body variable, e.g. `{{1}}`, and set `WHATSAPP_REMINDER_TEMPLATE` to its name. Without it, reminders reach only people who messaged the bot in the last 24 hours.
+The bot uses Meta's official WhatsApp Cloud API (Graph API) for everything: receiving messages through a webhook and sending replies, lists, buttons, documents and Flows.
+
+1. On developers.facebook.com create an app (type *Business*) and add the **WhatsApp** product. *WhatsApp → API Setup* shows a free test number, its **Phone number ID** and the **WhatsApp Business Account ID**. A test number can only message the (max. 5) recipient numbers you verify there.
+2. Token: the token on *API Setup* expires after 24 hours. For a lasting one: *Business Settings → Users → System users → Add* (Admin), assign the app and the WhatsApp account, then *Generate token* with `whatsapp_business_messaging` and `whatsapp_business_management` → `WHATSAPP_TOKEN`.
+3. *App settings → Basic → App secret* → `APP_SECRET` (used to check the `X-Hub-Signature-256` header on every webhook call).
+4. Choose any string as `VERIFY_TOKEN`. In *WhatsApp → Configuration → Webhook* set the **Callback URL** to `https://YOUR-SERVER/webhook`, the **Verify token** to the same string, then subscribe to the **messages** field.
+5. Check the verification yourself: `https://YOUR-SERVER/webhook?hub.mode=subscribe&hub.verify_token=<VERIFY_TOKEN>&hub.challenge=12345` must show only `12345`.
+6. **Messages outside the 24-hour window** (reminders) need an approved template. Create a *Utility* template with a single body variable, e.g. `{{1}}`, and set `WHATSAPP_REMINDER_TEMPLATE` to its name. Without it, reminders reach only people who messaged the bot in the last 24 hours.
+
+| Variable | What it is |
+|---|---|
+| `WHATSAPP_TOKEN` | Graph API access token (system user token for production) |
+| `PHONE_NUMBER_ID` | The bot number's Phone number ID |
+| `VERIFY_TOKEN` | Any string; the same value goes in Meta's webhook settings |
+| `APP_SECRET` | The Meta app's secret, for webhook signature checks |
+| `WHATSAPP_API_VERSION` | Graph API version, default `v25.0` |
+| `WHATSAPP_BUSINESS_ACCOUNT_ID` | Only for WhatsApp Flows (see `server/flows/README.md`) |
 
 ## 3. Configure and run
 
