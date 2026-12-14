@@ -1,0 +1,20 @@
+# Minimal Supabase CLI config. `supabase start` runs a local stack; `supabase db push` deploys migrations.
+project_id = "ai-pt-platform"
+
+[api]
+port = 54321
+
+[db]
+port = 54322
+major_version = 15
+
+[studio]
+port = 54323
+
+[auth]
+site_url = "http://localhost:5173"
+additional_redirect_urls = ["http://localhost:5173"]
+
+[db.seed]
+enabled = true
+sql_paths = ["./seed.sql"]

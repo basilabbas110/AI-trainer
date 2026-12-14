@@ -1,0 +1,24 @@
+# Runs the three app services. Supabase is hosted (supabase.com) or local via `supabase start`.
+services:
+  server:
+    build: ./server
+    env_file: .env
+    ports: ["8080:8080"]
+    restart: unless-stopped
+
+  video-worker:
+    build: ./video-worker
+    env_file: .env
+    restart: unless-stopped
+    deploy:
+      replicas: 1          # scale up for more parallel analyses; jobs are claimed safely
+
+  dashboard:
+    build:
+      context: ./dashboard
+      args:
+        VITE_SUPABASE_URL: ${SUPABASE_URL}
+        VITE_SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY}
+        VITE_SERVER_URL: ${PUBLIC_SERVER_URL}
+    ports: ["5173:80"]
+    restart: unless-stopped

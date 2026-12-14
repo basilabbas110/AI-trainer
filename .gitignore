@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.env
+.env.local
+__pycache__/
+*.pyc
+.venv/
+supabase/.branches
+supabase/.temp
+
+# WhatsApp Flows private key
+.secrets/
+server/.secrets/
