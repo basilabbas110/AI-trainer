@@ -795,7 +795,7 @@ async function markPaid(trainer: Trainer, phone: string, p: any) {
 async function paymentReminder(trainer: Trainer, phone: string, p: any) {
   if (p.status !== 'pending') return paymentDetail(trainer, phone, p);
   const c = await owned('clients', trainer.id, p.client_id, 'id, full_name, phone');
-  if (!c?.phone) return buttons(trainer, phone, `*${c?.full_name ?? 'This client'}* has no WhatsApp number, so I can't send a reminder. Add it by typing e.g. "${c?.full_name?.split(' ')[0] ?? 'Client'}'s number is +44…".`, [B.open(p.client_id), B.home]);
+  if (!c?.phone) return buttons(trainer, phone, `*${c?.full_name ?? 'This client'}* has no WhatsApp number, so I can't send a reminder. Add it by typing e.g. "${c?.full_name?.split(' ')[0] ?? 'Client'}'s number is +91…".`, [B.open(p.client_id), B.home]);
   const msg = `Hi ${c.full_name.split(' ')[0]}, a friendly reminder from ${trainer.full_name ?? 'your trainer'}: your payment of *${fmtMoney(p.amount, p.currency)}*${p.due_on ? ` (due ${fmtDate(p.due_on, trainer.timezone)})` : ''} is still pending.${p.stripe_checkout_url ? `\nPay by card: ${p.stripe_checkout_url}` : ''}\nThank you! 🙏`;
   await logOutbound(trainer.id, c.id, c.phone, msg, await sendTextOrTemplate(c.phone, msg));
   return buttons(trainer, phone, `📨 Reminder sent to *${c.full_name}*:\n\n${msg}`, [B.payments, B.open(c.id), B.home]);

@@ -87,7 +87,7 @@ export const trainerTools: Tool[] = [
     parameters: schema(
       {
         full_name: str('Client full name'),
-        phone: str('WhatsApp number in international format, e.g. +971501234567'),
+        phone: str('WhatsApp number in international format, e.g. +919876543210'),
         email: str('E-mail (enables the client portal)'),
         sessions: int('Sessions purchased'),
         amount: num('Amount paid or owed'),

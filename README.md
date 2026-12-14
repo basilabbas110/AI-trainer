@@ -76,10 +76,10 @@ The server must be reachable over HTTPS for Meta (deploy it, or use a tunnel suc
 ## 4. First trainer
 
 1. Open the dashboard → **Create account** (this creates the `trainers` row).
-2. **Settings**: enter *your* WhatsApp number in international format (`+971…`), time zone, currency and session length; add working hours.
+2. **Settings**: enter *your* WhatsApp number in international format (`+91…`), time zone, currency and session length; add working hours.
 3. Send any message to the bot number from that phone, then press **Send test WhatsApp**.
 4. Try:
-   - "Add a new client called Adam, +971501234567. He's paid 1,500 AED for 10 sessions."
+   - "Add a new client called Adam, +919876543210. He's paid 1,500 AED for 10 sessions."
    - "Book Adam for Monday at 5 pm."
    - Send a squat video with the caption "Adam squat".
    - "Adam did 3×8 at 65 kg on squats today."

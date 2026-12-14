@@ -103,7 +103,7 @@ function AddClient({ currency, onClose, onSaved }: { currency: string; onClose: 
     <Modal title="Add client" onClose={onClose}>
       <form className="form" onSubmit={save}>
         <label className="full">Full name<input value={f.name} onChange={set('name')} required /></label>
-        <label>WhatsApp number<input value={f.phone} onChange={set('phone')} placeholder="+971501234567" pattern="^\+\d{7,15}$" /></label>
+        <label>WhatsApp number<input value={f.phone} onChange={set('phone')} placeholder="+919876543210" pattern="^\+\d{7,15}$" /></label>
         <label>E-mail (client portal)<input type="email" value={f.email} onChange={set('email')} /></label>
         <label>Sessions purchased<input type="number" min="1" value={f.sessions} onChange={set('sessions')} /></label>
         <label>Amount<input type="number" min="0" step="0.01" value={f.amount} onChange={set('amount')} /></label>

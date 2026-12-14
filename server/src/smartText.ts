@@ -104,7 +104,7 @@ const NOT_NAME = new Set(['a', 'an', 'the', 'new', 'client', 'customer', 'member
 const STOP = /^(?:note|notes|payment|paid|session|sessions|measurement|goal|set|sets|plan|diet|video|reminder|booking|workout|exercise|weight|invoice|meal|progress|photo|attendance)$/i;
 
 /**
- * "Add new client Qasim", "add Qasim as a new client", "new client Musa Khan +44…, 10 sessions",
+ * "Add new client Qasim", "add Qasim as a new client", "new client Musa Khan +91…, 10 sessions",
  * "add client named Ali, paid 500 aed" → { name, details }. Null if it isn't a new-client command.
  */
 export function parseAddClient(input: string): { name: string; details: Details } | null {

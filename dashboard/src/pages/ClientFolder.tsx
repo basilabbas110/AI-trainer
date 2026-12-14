@@ -96,7 +96,7 @@ function Profile({ client, onSaved }: { client: any; onSaved: () => void }) {
       <Card title="Client profile">
         <form className="form" onSubmit={save}>
           <label className="full">Full name<input value={f.full_name} onChange={set('full_name')} required /></label>
-          <label>WhatsApp number<input value={f.phone} onChange={set('phone')} placeholder="+971…" /></label>
+          <label>WhatsApp number<input value={f.phone} onChange={set('phone')} placeholder="+91…" /></label>
           <label>E-mail<input type="email" value={f.email} onChange={set('email')} /></label>
           <label>Status<select value={f.status} onChange={set('status')}><option value="active">Active</option><option value="paused">Paused</option><option value="archived">Archived</option></select></label>
           <label>Experience<select value={f.experience_level} onChange={set('experience_level')}><option value="">—</option><option value="beginner">Beginner</option><option value="intermediate">Intermediate</option><option value="advanced">Advanced</option></select></label>

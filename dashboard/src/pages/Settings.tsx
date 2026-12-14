@@ -47,7 +47,7 @@ export default function Settings() {
             <label>Your name<input value={f.full_name} onChange={set('full_name')} required /></label>
             <label>Business name<input value={f.business_name} onChange={set('business_name')} /></label>
             <label className="full">Your WhatsApp number
-              <input value={f.whatsapp_number} onChange={set('whatsapp_number')} placeholder="+971501234567" pattern="^\+\d{7,15}$" />
+              <input value={f.whatsapp_number} onChange={set('whatsapp_number')} placeholder="+919876543210" pattern="^\+\d{7,15}$" />
               <span className="small">Messages from this number to the assistant are treated as you, the trainer.</span>
             </label>
             <label>Time zone<select value={f.timezone} onChange={set('timezone')}>{ZONES.map((z: string) => <option key={z}>{z}</option>)}</select></label>

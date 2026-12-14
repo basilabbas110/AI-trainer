@@ -55,10 +55,10 @@ const int = (input: string, min: number, max: number) => {
   return { value: n, label: String(n) };
 };
 const phoneNumber = (input: string) => {
-  const found = extractDetails(input).phone; // "+44 7700 900123, 10 sessions…" → just the number
+  const found = extractDetails(input).phone; // "+91 98765 43210, 10 sessions…" → just the number
   if (found) return { value: found, label: found };
   const digits = input.replace(/\D/g, '');
-  if (digits.length < 8 || digits.length > 15) throw new Error('Please type the full WhatsApp number with country code, e.g. +44 7700 900123.');
+  if (digits.length < 8 || digits.length > 15) throw new Error('Please type the full WhatsApp number with country code, e.g. +91 98765 43210.');
   return { value: `+${digits}`, label: `+${digits}` };
 };
 function date(input: string, tz: string) {
