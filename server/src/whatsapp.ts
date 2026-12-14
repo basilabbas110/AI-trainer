@@ -270,13 +270,35 @@ export function parseWebhook(payload: any): InboundMessage[] {
  * Whapi webhook ("messages" event, body mode). Ignores the bot's own messages,
  * groups, broadcasts and channels: only one-to-one chats reach the assistant.
  */
+/**
+ * The sender's phone number. One-to-one chats are "<number>@s.whatsapp.net"; chats WhatsApp
+ * moved to hidden ids ("<lid>@lid") still carry the number in one of the sender fields.
+ */
+function whapiSender(m: any): string | null {
+  const chat: string = m?.chat_id ?? '';
+  if (chat.endsWith('@s.whatsapp.net')) return e164(chat.split('@')[0]);
+  if (!chat.endsWith('@lid') && chat.includes('@')) return null; // group, channel, broadcast
+  for (const v of [m?.from_pn, m?.sender_pn, m?.chat_pn, m?.from]) {
+    const s = String(v ?? '');
+    if (s.includes('@') && !s.endsWith('@s.whatsapp.net')) continue; // another hidden id
+    const digits = s.split('@')[0].replace(/\D/g, '');
+    if (digits.length >= 8 && digits.length <= 15 && !(chat.endsWith('@lid') && chat.startsWith(digits))) return e164(digits);
+  }
+  return null;
+}
+
 function parseWhapi(payload: any): InboundMessage[] {
   const out: InboundMessage[] = [];
   for (const m of payload?.messages ?? []) {
     if (m?.from_me) continue;
     const chat: string = m?.chat_id ?? '';
-    if (!chat.endsWith('@s.whatsapp.net')) continue;
-    const base = { id: m.id, from: e164(chat.split('@')[0]), name: m.from_name || undefined, timestamp: new Date(Number(m.timestamp) * 1000) };
+    const phone = whapiSender(m);
+    if (!phone) {
+      // Groups, channels and broadcasts are ignored on purpose; anything else is logged so it can be traced.
+      if (!/@(g\.us|newsletter|broadcast)$/.test(chat)) console.warn('whapi: skipped message without a phone number', { chat_id: chat, from: m?.from, type: m?.type, keys: Object.keys(m ?? {}) });
+      continue;
+    }
+    const base = { id: m.id, from: phone, name: m.from_name || undefined, timestamp: new Date(Number(m.timestamp) * 1000) };
     switch (m.type) {
       case 'text':
         out.push({ ...base, type: 'text', text: m.text?.body ?? '' });
