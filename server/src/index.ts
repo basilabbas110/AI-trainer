@@ -149,7 +149,13 @@ app.post('/api/test-message', async (c) => {
     await sendText(trainer.whatsapp_number, '👋 Your AI PT assistant is connected. Try: "Add a new client called Adam. He paid 1,500 AED for 10 sessions."');
     return c.json({ ok: true });
   } catch (e: any) {
-    return c.text(`${e.message}. Message the bot number first so WhatsApp opens a conversation window.`, 400);
+    // Only add the "message first" hint when that is the actual cause (outside the 24-hour window).
+    const hint = e?.code === 131047 || e?.code === 131026
+      ? ' Message the bot number first so WhatsApp opens a 24-hour conversation window.'
+      : e?.code === 131037
+        ? ' Submit the display name for approval in WhatsApp Manager → Phone numbers.'
+        : '';
+    return c.text(`${e.message}.${hint}`, 400);
   }
 });
 
