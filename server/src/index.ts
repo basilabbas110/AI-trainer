@@ -14,7 +14,10 @@ import { startOnboarding } from './agent/onboarding.js';
 import { handleFlowEndpoint } from './flows/endpoint.js';
 
 const app = new Hono();
-app.use('/api/*', cors({ origin: config.dashboardUrl, allowHeaders: ['Authorization', 'Content-Type'] }));
+// The deployed dashboard, plus the local dev dashboard (it can call the hosted server too).
+// Extra origins: CORS_ORIGINS=https://a.example,https://b.example
+const corsOrigins = [config.dashboardUrl, 'http://localhost:5173', 'http://127.0.0.1:5173', ...(process.env.CORS_ORIGINS ?? '').split(',').map((o) => o.trim()).filter(Boolean)];
+app.use('/api/*', cors({ origin: corsOrigins, allowHeaders: ['Authorization', 'Content-Type'] }));
 
 app.get('/health', (c) => c.json({ ok: true }));
 
