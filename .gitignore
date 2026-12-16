@@ -11,3 +11,7 @@ supabase/.temp
 # WhatsApp Flows private key
 .secrets/
 server/.secrets/
+
+# Video worker run locally on Windows (start-video-worker.bat)
+video-worker/tools/
+video-worker/models/

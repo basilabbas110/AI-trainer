@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import os
+import sys
 from dataclasses import dataclass
 
 import cv2
@@ -38,6 +40,26 @@ class PoseTrack:
         return {"fps": self.fps, "times": np.round(self.times, 3).tolist(), "landmarks": lm.tolist()}
 
 
+@contextlib.contextmanager
+def _quiet_native_stderr():
+    """MediaPipe's C++ layer prints dozens of harmless warnings while loading a model."""
+    try:
+        fd = sys.stderr.fileno()
+    except (AttributeError, OSError, ValueError):
+        yield
+        return
+    sys.stderr.flush()
+    saved = os.dup(fd)
+    devnull = os.open(os.devnull, os.O_WRONLY)
+    try:
+        os.dup2(devnull, fd)
+        yield
+    finally:
+        os.dup2(saved, fd)
+        os.close(devnull)
+        os.close(saved)
+
+
 def extract_pose(video_path: str, model_path: str | None = None) -> PoseTrack:
     import mediapipe as mp
     from mediapipe.tasks import python as mp_python
@@ -58,7 +80,9 @@ def extract_pose(video_path: str, model_path: str | None = None) -> PoseTrack:
     width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
     height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
     times, frames = [], []
-    with vision.PoseLandmarker.create_from_options(options) as landmarker:
+    with _quiet_native_stderr():
+        landmarker = vision.PoseLandmarker.create_from_options(options)
+    with landmarker:
         i = 0
         while True:
             ok, frame = cap.read()
