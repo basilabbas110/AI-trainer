@@ -1,0 +1,62 @@
+# Publishes the trainer dashboard (frontend only) to GitHub Pages:
+#   https://basilabbas110.github.io/AI-trainer/
+# Runs on every push to main that touches dashboard/, or by hand (Actions tab -> Run workflow).
+# Build settings come from repository *variables* (not secrets: all of them end up in the
+# public JavaScript anyway). Never add VITE_AUTO_LOGIN_* here.
+name: dashboard-pages
+
+on:
+  push:
+    branches: [main]
+    paths: ['dashboard/**', '.github/workflows/dashboard-pages.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: dashboard-pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dashboard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+      - run: npm ci
+      - name: Build
+        env:
+          VITE_BASE: /${{ github.event.repository.name }}/
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
+          VITE_SERVER_URL: ${{ vars.VITE_SERVER_URL }}
+        run: |
+          test -n "$VITE_SUPABASE_URL" && test -n "$VITE_SUPABASE_ANON_KEY" || { echo "Set the VITE_* repository variables"; exit 1; }
+          npm run build
+          # Single-page app: unknown paths (e.g. /AI-trainer/clients/123) load the app too.
+          cp dist/index.html dist/404.html
+          touch dist/.nojekyll
+          rm -f dist/_redirects
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dashboard/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

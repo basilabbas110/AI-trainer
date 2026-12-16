@@ -27,7 +27,7 @@ export default function Login() {
       } else {
         const { error } = await supabase.auth.signInWithOtp({
           email,
-          options: { data: { role: 'client' }, emailRedirectTo: window.location.origin },
+          options: { data: { role: 'client' }, emailRedirectTo: window.location.origin + import.meta.env.BASE_URL },
         });
         if (error) throw error;
         setMsg('We sent you a sign-in link. Open it on this device.');
@@ -44,7 +44,13 @@ export default function Login() {
       <div className="card">
         <h1>AI Personal Trainer</h1>
         <p className="muted" style={{ marginTop: 0 }}>Run your training business from WhatsApp.</p>
-        <Tabs tabs={[['signin', 'Trainer sign in'], ['signup', 'Create account'], ['client', 'Client portal']]} value={mode} onChange={setMode} />
+        <Tabs
+          tabs={import.meta.env.VITE_ALLOW_SIGNUP === 'true'
+            ? [['signin', 'Trainer sign in'], ['signup', 'Create account'], ['client', 'Client portal']]
+            : [['signin', 'Trainer sign in'], ['client', 'Client portal']]}
+          value={mode}
+          onChange={setMode}
+        />
         <form className="stack" onSubmit={submit}>
           {mode === 'signup' && (
             <label>Your name<input value={name} onChange={(e) => setName(e.target.value)} required /></label>

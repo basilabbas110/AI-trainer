@@ -12,18 +12,29 @@ import Payments from './pages/Payments';
 import Videos from './pages/Videos';
 import Settings from './pages/Settings';
 import Portal from './pages/Portal';
+import Login from './pages/Login';
 import Analytics from './pages/Analytics';
 import { Loading } from './components/ui';
 import { TrainerCtx, type Trainer } from './lib/trainer';
 
 
+// Automatic sign-in is for running the dashboard on your own computer only (dashboard/.env).
+// Never set VITE_AUTO_LOGIN_* for a public deployment: the values end up in the public
+// JavaScript and anyone opening the site would be signed in. Without them: normal login screen.
+const AUTO_EMAIL = import.meta.env.VITE_AUTO_LOGIN_EMAIL as string | undefined;
+const AUTO_PASSWORD = import.meta.env.VITE_AUTO_LOGIN_PASSWORD as string | undefined;
+const AUTO_LOGIN = Boolean(AUTO_EMAIL && AUTO_PASSWORD);
+
 // Shared promise: React StrictMode runs effects twice in development.
 let signingIn: Promise<{ session: Session | null; error: string | null }> | null = null;
 function autoSignIn() {
   signingIn ??= (async () => {
-    const email = import.meta.env.VITE_AUTO_LOGIN_EMAIL as string | undefined;
-    const password = import.meta.env.VITE_AUTO_LOGIN_PASSWORD as string | undefined;
-    if (!email || !password) return { session: null, error: 'No automatic sign-in account is configured.' };
+    const email = AUTO_EMAIL;
+    const password = AUTO_PASSWORD;
+    if (!email || !password) {
+      const { data } = await supabase.auth.getSession();
+      return { session: data.session, error: null };
+    }
     const { data } = await supabase.auth.getSession();
     if (data.session?.user.email === email) return { session: data.session, error: null };
     if (data.session) await supabase.auth.signOut();
@@ -40,13 +51,16 @@ function App() {
 
   const [authError, setAuthError] = useState<string | null>(null);
 
-  // No login screen: always open as the owner trainer.
+  // Local: open as the owner trainer automatically. Public: existing session or the login screen.
   useEffect(() => {
     autoSignIn().then(({ session, error }) => {
       if (error) setAuthError(error);
       setSession(session);
     });
-    const { data } = supabase.auth.onAuthStateChange((_e, s) => { if (s) setSession(s); });
+    const { data } = supabase.auth.onAuthStateChange((e, s) => {
+      if (s) setSession(s);
+      else if (e === 'SIGNED_OUT' && !AUTO_LOGIN) setSession(null);
+    });
     return () => data.subscription.unsubscribe();
   }, []);
 
@@ -68,6 +82,7 @@ function App() {
   }, [session?.user.id]);
 
   if (session === undefined) return <Loading />;
+  if (!session && !AUTO_LOGIN) return <Login />;
   if (!session)
     return (
       <div className="login">
@@ -86,7 +101,8 @@ function App() {
       <div className="login">
         <div className="card stack">
           <h2>No trainer account found</h2>
-          <p className="muted">The automatic sign-in account in dashboard/.env is not linked to a trainer.</p>
+          <p className="muted">{AUTO_LOGIN ? 'The automatic sign-in account in dashboard/.env is not linked to a trainer.' : 'This account is not linked to a trainer.'}</p>
+          {!AUTO_LOGIN && <button onClick={() => supabase.auth.signOut()}>Sign out</button>}
         </div>
       </div>
     );
@@ -107,6 +123,9 @@ function App() {
           <NavLink to="/videos">Video review</NavLink>
           <NavLink to="/settings">Settings</NavLink>
           <div className="spacer" />
+          {!AUTO_LOGIN && (
+            <button className="link small" style={{ textAlign: 'left' }} onClick={() => supabase.auth.signOut()}>Sign out</button>
+          )}
         </nav>
         <main className="main">
           <Routes>
@@ -127,9 +146,11 @@ function App() {
   );
 }
 
+const BASE = import.meta.env.BASE_URL.replace(/\/$/, ''); // '' locally, '/AI-trainer' on GitHub Pages
+
 function Root() {
   // Public thank-you page after Stripe checkout (no login needed)
-  if (location.pathname === '/paid') {
+  if (location.pathname.slice(BASE.length) === '/paid') {
     const cancelled = new URLSearchParams(location.search).has('cancelled');
     return (
       <div className="login">
@@ -141,7 +162,7 @@ function Root() {
     );
   }
   return (
-    <BrowserRouter>
+    <BrowserRouter basename={BASE || undefined}>
       <App />
     </BrowserRouter>
   );
