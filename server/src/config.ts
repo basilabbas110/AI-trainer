@@ -80,6 +80,12 @@ export const config = {
     workerWakeUrl: optional('VIDEO_WORKER_WAKE_URL'),
     // Must equal the worker's WORKER_SECRET.
     workerWakeToken: optional('VIDEO_WORKER_WAKE_TOKEN'),
+    // Worker on GitHub Actions: a fine-grained token with "Actions: read and write" on the repo,
+    // and the repo as owner/name. The server starts .github/workflows/video-worker.yml per video.
+    githubToken: optional('VIDEO_WORKER_GITHUB_TOKEN'),
+    githubRepo: optional('VIDEO_WORKER_GITHUB_REPO'),
+    githubWorkflow: optional('VIDEO_WORKER_GITHUB_WORKFLOW') ?? 'video-worker.yml',
+    githubRef: optional('VIDEO_WORKER_GITHUB_REF') ?? 'main',
     // Ping the worker this often (only useful for hosts that sleep, e.g. Hugging Face; 0 = off).
     workerKeepAliveHours: Number(process.env.VIDEO_WORKER_KEEPALIVE_HOURS ?? 0),
   },

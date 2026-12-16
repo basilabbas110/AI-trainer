@@ -231,12 +231,32 @@ function timeParts(t: string) {
  * requests may be open at once: each one starts its own Cloud Run instance for parallel videos.
  */
 let wakesInFlight = 0;
-export function wakeVideoWorker(): void {
-  if (!config.video.workerWakeUrl || wakesInFlight >= 3) return;
+let lastGithubStart = 0;
+export function wakeVideoWorker(reason: 'new' | 'retry' = 'new'): void {
+  const v = config.video;
+  if (v.githubToken && v.githubRepo) {
+    // GitHub Actions: start the workflow. A run picks up every waiting video, so retries
+    // (videos still waiting) are spaced out; a new video always gets a start request.
+    const gap = reason === 'new' ? 10_000 : 4 * 60_000;
+    if (Date.now() - lastGithubStart < gap) return;
+    lastGithubStart = Date.now();
+    fetch(`https://api.github.com/repos/${v.githubRepo}/actions/workflows/${v.githubWorkflow}/dispatches`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${v.githubToken}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
+      body: JSON.stringify({ ref: v.githubRef }),
+      signal: AbortSignal.timeout(15_000),
+    })
+      .then(async (r) => {
+        if (r.status !== 204) console.error('starting the GitHub video worker failed', r.status, (await r.text()).slice(0, 300));
+      })
+      .catch((e) => console.warn('starting the GitHub video worker failed:', e?.message));
+    return;
+  }
+  if (!v.workerWakeUrl || wakesInFlight >= 3) return;
   wakesInFlight++;
-  fetch(config.video.workerWakeUrl, {
+  fetch(v.workerWakeUrl, {
     method: 'POST',
-    headers: config.video.workerWakeToken ? { Authorization: `Bearer ${config.video.workerWakeToken}` } : {},
+    headers: v.workerWakeToken ? { Authorization: `Bearer ${v.workerWakeToken}` } : {},
     signal: AbortSignal.timeout(15 * 60_000),
   })
     .then(async (r) => {

@@ -1,0 +1,93 @@
+# Video analysis worker on free GitHub Actions runners.
+# The WhatsApp server starts this workflow when a video arrives (VIDEO_WORKER_GITHUB_TOKEN);
+# a run analyses every waiting video, waits 90 s for more, then stops. The schedule is a
+# safety net for a missed start. Logs of a public repo are public: the worker never logs
+# client names and masks phone numbers.
+#
+# Repository secrets (Settings > Secrets and variables > Actions):
+#   SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, OPENAI_API_KEY,
+#   WHATSAPP_TOKEN + PHONE_NUMBER_ID (Meta) or WHAPI_TOKEN + WHATSAPP_PROVIDER=whapi, DASHBOARD_URL
+name: Video worker
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "*/15 * * * *"
+
+# One run at a time; a start request while a run is busy waits and then picks up what is left.
+concurrency:
+  group: video-worker
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  analyse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: video-worker
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: video-worker
+
+      - uses: actions/setup-python@v5
+        id: py
+        with:
+          python-version: "3.11"
+
+      - name: Restore Python packages
+        id: venv
+        uses: actions/cache@v4
+        with:
+          path: video-worker/.venv
+          key: venv-${{ runner.os }}-${{ steps.py.outputs.python-version }}-${{ hashFiles('video-worker/requirements.txt') }}
+
+      - name: Install Python packages
+        if: steps.venv.outputs.cache-hit != 'true'
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --disable-pip-version-check -q -r requirements.txt
+
+      - name: Restore FFmpeg and pose models
+        id: assets
+        uses: actions/cache@v4
+        with:
+          path: ~/worker-assets
+          key: worker-assets-v1
+
+      - name: Download FFmpeg and pose models
+        if: steps.assets.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/worker-assets/models ~/worker-assets/ffmpeg
+          for v in full lite; do
+            curl -fsSL -o ~/worker-assets/models/pose_landmarker_$v.task \
+              https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_$v/float16/latest/pose_landmarker_$v.task
+          done
+          curl -fsSL https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz \
+            | tar -xJ --strip-components=1 -C ~/worker-assets/ffmpeg --wildcards '*/ffmpeg' '*/ffprobe'
+
+      - name: System libraries for OpenCV
+        run: ldconfig -p | grep -q 'libGL.so.1' || (sudo apt-get update -qq && sudo apt-get install -y -qq libgl1 libglib2.0-0)
+
+      - name: Analyse waiting videos
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          WHATSAPP_PROVIDER: ${{ secrets.WHATSAPP_PROVIDER }}
+          WHATSAPP_TOKEN: ${{ secrets.WHATSAPP_TOKEN }}
+          PHONE_NUMBER_ID: ${{ secrets.PHONE_NUMBER_ID }}
+          WHAPI_TOKEN: ${{ secrets.WHAPI_TOKEN }}
+          DASHBOARD_URL: ${{ secrets.DASHBOARD_URL }}
+          WORKER_MODE: once
+          WORKER_LINGER_SECONDS: "90"
+          POSE_MODEL: full
+          POLL_SECONDS: "2"
+        run: |
+          export PATH="$HOME/worker-assets/ffmpeg:$PATH"
+          export POSE_MODEL_PATH="$HOME/worker-assets/models/pose_landmarker_${POSE_MODEL}.task"
+          .venv/bin/python -u worker.py

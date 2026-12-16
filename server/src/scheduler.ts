@@ -56,7 +56,7 @@ async function stalledVideos() {
   const { count } = await db.from('videos').select('id', { count: 'exact', head: true })
     .eq('status', 'uploaded').lt('created_at', new Date(Date.now() - 60_000).toISOString())
     .gt('created_at', new Date(Date.now() - 24 * 3600_000).toISOString());
-  if (count) wakeVideoWorker();
+  if (count) wakeVideoWorker('retry');
   const { data } = await db
     .from('videos')
     .select('id, trainer_id, source, created_at, trainers(full_name, whatsapp_number), clients(id, full_name, phone)')

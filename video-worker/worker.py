@@ -12,6 +12,7 @@ from __future__ import annotations
 import hmac
 import json
 import os
+import re
 import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -48,8 +49,16 @@ RECOGNITION_MIN_CONFIDENCE = 0.6
 RECOGNISED_MIN_CONFIDENCE = 0.4
 
 
+_DIGITS = re.compile(r"\+?\d[\d\s-]{6,}\d")
+
+
+def redact(text: str) -> str:
+    """Logs can be public (GitHub Actions on a public repo): mask phone-number-like digit runs."""
+    return _DIGITS.sub("***", text)
+
+
 def log(*a):
-    print(datetime.now().isoformat(timespec="seconds"), *a, flush=True)
+    print(datetime.now().isoformat(timespec="seconds"), redact(" ".join(str(x) for x in a)), flush=True)
 
 
 # ---------------------------------------------------------------- WhatsApp
@@ -185,7 +194,7 @@ def process(video: dict):
     vid, trainer_id, client_id = video["id"], video["trainer_id"], video["client_id"]
     trainer = SB.table("trainers").select("*").eq("id", trainer_id).single().execute().data
     client = SB.table("clients").select("full_name,phone").eq("id", client_id).single().execute().data
-    log("processing", vid, client["full_name"], video.get("source"))
+    log("processing", vid, video.get("source"))
 
     with tempfile.TemporaryDirectory() as tmp:
         raw = os.path.join(tmp, "raw")
@@ -370,7 +379,7 @@ def run_next() -> bool | None:
         log("rejected", video["id"], e.code)
         _safe(fail, video, f"{e.code}: {e.message}", f"⚠️ {e.message}", "⚠️ A video for *{client}* couldn't be analysed: " + e.message)
     except Exception as e:  # noqa: BLE001
-        traceback.print_exc()
+        log(traceback.format_exc())
         STATE["last_error"] = str(e)[:300]
         if video.get("attempts", 1) >= 3:
             _safe(fail, video, str(e), "⚠️ Sorry, I couldn't analyse your video this time – your trainer has been notified. "
@@ -461,8 +470,27 @@ def serve_http(foreground: bool = False):
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
 
+def run_once():
+    """WORKER_MODE=once (GitHub Actions): analyse the queue, wait a little for more videos, then exit."""
+    linger = float(os.environ.get("WORKER_LINGER_SECONDS", "90"))
+    limit = float(os.environ.get("WORKER_MAX_SECONDS", str(25 * 60)))
+    started = idle_since = time.monotonic()
+    while time.monotonic() - started < limit:
+        result = run_next()
+        if result:
+            idle_since = time.monotonic()
+            continue
+        if time.monotonic() - idle_since > linger:
+            break
+        time.sleep(POLL_SECONDS * (2 if result is None else 1))
+    log("queue empty, exiting after", STATE["processed"], "video(s)")
+
+
 def main():
     log("video worker started", "mode:", WORKER_MODE, "client notifications:", CLIENT_NOTIFICATIONS)
+    if WORKER_MODE == "once":
+        run_once()
+        return
     if WORKER_MODE == "http":
         serve_http(foreground=True)
         return
