@@ -1,0 +1,10 @@
+# Files NOT uploaded to Google Cloud Build (secrets and local-only tooling)
+.env
+.env.*
+.venv/
+tools/
+models/
+scripts/
+__pycache__/
+*.pyc
+.gcloudignore

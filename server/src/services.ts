@@ -224,17 +224,27 @@ function timeParts(t: string) {
 // Notifications
 // ---------------------------------------------------------------------------
 
-/** Nudge the video worker (wakes a sleeping Hugging Face Space). Never throws or blocks for long. */
-export async function wakeVideoWorker() {
-  if (!config.video.workerWakeUrl) return;
-  try {
-    await fetch(config.video.workerWakeUrl, {
-      headers: config.video.workerWakeToken ? { Authorization: `Bearer ${config.video.workerWakeToken}` } : {},
-      signal: AbortSignal.timeout(8_000),
-    });
-  } catch {
-    /* a sleeping Space answers slowly while it starts; the request itself wakes it */
-  }
+/**
+ * Ask the video worker to analyse waiting videos. Fire-and-forget: never throws, never waits.
+ * On Google Cloud Run the worker analyses the queue *inside* this request (Cloud Run only gives
+ * it CPU while a request is open), so the request is kept open for up to 15 minutes. A few
+ * requests may be open at once: each one starts its own Cloud Run instance for parallel videos.
+ */
+let wakesInFlight = 0;
+export function wakeVideoWorker(): void {
+  if (!config.video.workerWakeUrl || wakesInFlight >= 3) return;
+  wakesInFlight++;
+  fetch(config.video.workerWakeUrl, {
+    method: 'POST',
+    headers: config.video.workerWakeToken ? { Authorization: `Bearer ${config.video.workerWakeToken}` } : {},
+    signal: AbortSignal.timeout(15 * 60_000),
+  })
+    .then(async (r) => {
+      if (r.status === 401) console.error('video worker rejected the wake token (check VIDEO_WORKER_WAKE_TOKEN)');
+      await r.text();
+    })
+    .catch((e) => console.warn('video worker wake failed:', e?.message))
+    .finally(() => wakesInFlight--);
 }
 
 export async function notifyTrainer(trainer: any, text: string) {

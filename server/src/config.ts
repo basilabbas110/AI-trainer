@@ -75,13 +75,13 @@ export const config = {
   video: {
     maxBytes: Number(process.env.MAX_VIDEO_MB ?? 64) * 1048576,
     maxSeconds: Number(process.env.MAX_VIDEO_UPLOAD_SECONDS ?? 180),
-    // The video worker's /wake URL (e.g. https://yourname-ai-trainer-video-worker.hf.space/wake).
-    // Called when a video is queued, so a sleeping worker starts right away.
+    // The video worker's /wake URL (e.g. https://ai-trainer-video-worker-xxxx.a.run.app/wake on Google Cloud Run).
+    // Called when a video is queued, so the worker starts right away.
     workerWakeUrl: optional('VIDEO_WORKER_WAKE_URL'),
-    // Hugging Face token, only needed when the Space is private.
+    // Must equal the worker's WORKER_SECRET.
     workerWakeToken: optional('VIDEO_WORKER_WAKE_TOKEN'),
-    // Ping the worker this often so a free Hugging Face Space never goes to sleep (0 = off).
-    workerKeepAliveHours: Number(process.env.VIDEO_WORKER_KEEPALIVE_HOURS ?? 6),
+    // Ping the worker this often (only useful for hosts that sleep, e.g. Hugging Face; 0 = off).
+    workerKeepAliveHours: Number(process.env.VIDEO_WORKER_KEEPALIVE_HOURS ?? 0),
   },
 
   remindersEnabled: (process.env.REMINDERS_ENABLED ?? 'true') !== 'false',

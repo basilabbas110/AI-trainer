@@ -9,6 +9,7 @@ client sent the video) and the trainer.
 """
 from __future__ import annotations
 
+import hmac
 import json
 import os
 import tempfile
@@ -339,41 +340,6 @@ def process(video: dict):
         f"total {time.monotonic() - t_start:.1f}s (download+checks {t_dl:.1f}s, pose {t_pose:.1f}s for {len(track.times)} frames)")
 
 
-# ---------------------------------------------------------------- health / wake endpoint
-# Hosts such as Hugging Face Spaces need an HTTP port. GET / is a health check; GET /wake
-# makes the worker look for new videos immediately (the server calls it when a video arrives,
-# which also wakes a sleeping Space).
-
-WAKE = threading.Event()
-STATE: dict = {"started_at": datetime.now(timezone.utc).isoformat(), "processing": None, "processed": 0, "last_error": None}
-
-
-class _Health(BaseHTTPRequestHandler):
-    def do_GET(self):  # noqa: N802
-        if self.path.startswith("/wake"):
-            WAKE.set()
-        body = json.dumps({"ok": True, "service": "video-worker", **STATE}).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    do_HEAD = do_GET
-
-    def log_message(self, *args):  # keep the logs for analyses
-        pass
-
-
-def serve_http():
-    port = os.environ.get("PORT")
-    if not port:
-        return
-    server = ThreadingHTTPServer(("0.0.0.0", int(port)), _Health)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    log("health endpoint on port", port)
-
-
 # ---------------------------------------------------------------- failures
 
 def fail(video: dict, reason: str, client_text: str | None, trainer_text: str):
@@ -385,42 +351,129 @@ def fail(video: dict, reason: str, client_text: str | None, trainer_text: str):
                   + ("\nThe client has been told how to re-send it." if notified else ""))
 
 
-def main():
-    serve_http()
-    log("video worker started", "client notifications:", CLIENT_NOTIFICATIONS)
-    while True:
+def run_next() -> bool | None:
+    """Claim and analyse one video. True: one was handled, False: the queue is empty, None: claiming failed."""
+    try:
+        claimed = SB.rpc("claim_next_video").execute().data or []
+    except Exception as e:  # noqa: BLE001
+        log("claim failed", e)
+        return None
+    if not claimed:
+        return False
+    video = claimed[0]
+    STATE["processing"] = video["id"]
+    try:
+        process(video)
+        STATE["processed"] += 1
+    except VideoRejected as e:
+        # Validation failures are final: retrying the same file gives the same answer.
+        log("rejected", video["id"], e.code)
+        _safe(fail, video, f"{e.code}: {e.message}", f"⚠️ {e.message}", "⚠️ A video for *{client}* couldn't be analysed: " + e.message)
+    except Exception as e:  # noqa: BLE001
+        traceback.print_exc()
+        STATE["last_error"] = str(e)[:300]
+        if video.get("attempts", 1) >= 3:
+            _safe(fail, video, str(e), "⚠️ Sorry, I couldn't analyse your video this time – your trainer has been notified. "
+                                       "You can also try sending it again.",
+                  "⚠️ I couldn't analyse a video for *{client}* (it may be corrupted, or the analysis service is unavailable). "
+                  "Please try sending it again.")
+        else:
+            retry = {"status": "uploaded", "error": str(e)[:500], "locked_at": datetime.now(timezone.utc).isoformat()}
+            _safe(lambda: SB.table("videos").update(retry).eq("id", video["id"]).execute())
+    finally:
+        STATE["processing"] = None
+    return True
+
+
+def _safe(fn, *args):
+    try:
+        fn(*args)
+    except Exception as e:  # noqa: BLE001 - reporting a failure must never stop the worker
+        log("failure handling failed", e)
+
+
+def drain(max_seconds: float = 50 * 60) -> int:
+    """Analyse videos until the queue is empty (bounded, to stay inside a Cloud Run request)."""
+    done, started = 0, time.monotonic()
+    while time.monotonic() - started < max_seconds:
+        if not run_next():
+            break
+        done += 1
+    return done
+
+
+# ---------------------------------------------------------------- HTTP endpoint
+# GET /          health check (no secret needed)
+# GET|POST /wake  analyse waiting videos now. Needs "Authorization: Bearer <WORKER_SECRET>" when set.
+#   WORKER_MODE=loop (default; PC, Docker): only nudges the polling loop and answers at once.
+#   WORKER_MODE=http (Google Cloud Run): analyses the whole queue inside the request, because
+#   Cloud Run only gives the container CPU while a request is open, then answers.
+
+WORKER_MODE = os.environ.get("WORKER_MODE", "loop").strip().lower()
+WORKER_SECRET = os.environ.get("WORKER_SECRET", "")
+WAKE = threading.Event()
+DRAINING = threading.Lock()
+STATE: dict = {"started_at": datetime.now(timezone.utc).isoformat(), "processing": None, "processed": 0, "last_error": None}
+
+
+class _Handler(BaseHTTPRequestHandler):
+    def _send(self, code: int, payload: dict):
+        body = json.dumps(payload).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):  # noqa: N802
+        path = self.path.split("?")[0].rstrip("/")
+        if path != "/wake":
+            return self._send(200, {"ok": True, "service": "video-worker", "mode": WORKER_MODE, "processed": STATE["processed"]})
+        if WORKER_SECRET and not hmac.compare_digest(self.headers.get("Authorization", ""), f"Bearer {WORKER_SECRET}"):
+            return self._send(401, {"ok": False, "error": "unauthorized"})
+        if WORKER_MODE != "http":
+            WAKE.set()
+            return self._send(200, {"ok": True, "woken": True})
+        if not DRAINING.acquire(blocking=False):
+            return self._send(200, {"ok": True, "busy": True})
         try:
-            claimed = SB.rpc("claim_next_video").execute().data or []
-        except Exception as e:  # noqa: BLE001
-            log("claim failed", e)
+            n = drain()
+        finally:
+            DRAINING.release()
+        self._send(200, {"ok": True, "processed": n})
+
+    do_POST = do_GET
+
+    def log_message(self, *args):  # keep the logs for analyses
+        pass
+
+
+def serve_http(foreground: bool = False):
+    port = os.environ.get("PORT")
+    if not port:
+        if foreground:
+            raise SystemExit("WORKER_MODE=http needs PORT")
+        return
+    server = ThreadingHTTPServer(("0.0.0.0", int(port)), _Handler)
+    log("http endpoint on port", port, "mode", WORKER_MODE)
+    if foreground:
+        server.serve_forever()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+
+def main():
+    log("video worker started", "mode:", WORKER_MODE, "client notifications:", CLIENT_NOTIFICATIONS)
+    if WORKER_MODE == "http":
+        serve_http(foreground=True)
+        return
+    serve_http()
+    while True:
+        result = run_next()
+        if result is None:
             time.sleep(POLL_SECONDS * 2)
-            continue
-        if not claimed:
+        elif result is False:
             WAKE.wait(POLL_SECONDS)
             WAKE.clear()
-            continue
-        video = claimed[0]
-        STATE["processing"] = video["id"]
-        try:
-            process(video)
-            STATE["processed"] += 1
-        except VideoRejected as e:
-            # Validation failures are final: retrying the same file gives the same answer.
-            log("rejected", video["id"], e.code)
-            fail(video, f"{e.code}: {e.message}", f"⚠️ {e.message}", "⚠️ A video for *{client}* couldn't be analysed: " + e.message)
-        except Exception as e:  # noqa: BLE001
-            traceback.print_exc()
-            STATE["last_error"] = str(e)[:300]
-            if video.get("attempts", 1) >= 3:
-                fail(video, str(e), "⚠️ Sorry, I couldn't analyse your video this time – your trainer has been notified. "
-                                    "You can also try sending it again.",
-                     "⚠️ I couldn't analyse a video for *{client}* (it may be corrupted, or the analysis service is unavailable). "
-                     "Please try sending it again.")
-            else:
-                SB.table("videos").update({"status": "uploaded", "error": str(e)[:500],
-                                           "locked_at": datetime.now(timezone.utc).isoformat()}).eq("id", video["id"]).execute()
-        finally:
-            STATE["processing"] = None
 
 
 if __name__ == "__main__":
