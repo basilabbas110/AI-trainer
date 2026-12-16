@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 import time
 import traceback
 from datetime import datetime, timezone
@@ -188,16 +189,25 @@ def process(video: dict):
         with open(raw, "wb") as f:
             f.write(SB.storage.from_("client-videos").download(video["storage_path"]))
         info = probe(raw)  # raises VideoRejected
+        t0 = time.monotonic()
         normalise(raw, norm)
-        transcript = transcribe_video(raw, tmp, info)
-
-        track = extract_pose(norm)
-        stats = frame_stats(norm)
         cat = catalogue(trainer_id)
+        frames = keyframes_b64(norm, count=8)
+
+        # The OpenAI calls (speech, then exercise recognition) run while MediaPipe tracks the pose.
+        def recognition():
+            t = transcribe_video(raw, tmp, info)
+            return t, ai.recognise(frames, [e["name"] for e in cat], video.get("exercise_hint"), t)
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(recognition)
+            track = extract_pose(norm)
+            stats = frame_stats(norm)
+            transcript, recog = pending.result()
+        log("pose + recognition", f"{time.monotonic() - t0:.1f}s", f"{len(track.times)} frames")
 
         # 1) Exercise recognition
         flags: set[str] = set()
-        recog = ai.recognise(keyframes_b64(norm, count=8), [e["name"] for e in cat], video.get("exercise_hint"), transcript)
         exercise, ex_name, confidence = resolve_exercise(video, recog, cat, flags)
         recognised = bool(ex_name) and confidence >= RECOGNISED_MIN_CONFIDENCE
         if confidence < RECOGNITION_MIN_CONFIDENCE:

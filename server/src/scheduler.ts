@@ -2,7 +2,7 @@ import { DateTime } from 'luxon';
 import { db } from './clients.js';
 import { autoSessionSummaries, issueMissingInvoices } from './business.js';
 import { monthlyPdf, periodData, weeklySummaryText } from './reports.js';
-import { logOutbound } from './services.js';
+import { logOutbound, notifyTrainer } from './services.js';
 import { fmtDateTime, fmtMoney } from './time.js';
 import { sendText, sendTextOrTemplate } from './whatsapp.js';
 
@@ -13,6 +13,7 @@ import { sendText, sendTextOrTemplate } from './whatsapp.js';
  *  3. weekly digest (Monday 08:00 local) and monthly PDFs (1st, 07:00 local)
  *  4. a summary after every completed session, sent to the trainer
  *  5. a PDF invoice for every paid payment
+ *  6. a warning when exercise videos are not picked up by the video worker
  * Every created reminder has a dedupe_key, so running twice never double-sends.
  */
 export function startScheduler() {
@@ -26,6 +27,7 @@ export function startScheduler() {
       await periodicReports();
       await autoSessionSummaries();
       await issueMissingInvoices();
+      await stalledVideos();
     } catch (e) {
       console.error('scheduler tick failed', e);
     } finally {
@@ -34,6 +36,34 @@ export function startScheduler() {
   };
   setTimeout(tick, 5_000);
   setInterval(tick, 60_000);
+}
+
+/**
+ * A video still waiting after 10 minutes means no video worker is running (or it is
+ * overloaded). Say so once per video instead of leaving the client waiting in silence.
+ * The worker clears `error` when it processes the video.
+ */
+const STALL_MARK = 'stalled: waiting for the video worker';
+async function stalledVideos() {
+  const { data } = await db
+    .from('videos')
+    .select('id, trainer_id, source, created_at, trainers(full_name, whatsapp_number), clients(id, full_name, phone)')
+    .eq('status', 'uploaded')
+    .eq('attempts', 0)
+    .is('error', null)
+    .lt('created_at', new Date(Date.now() - 10 * 60_000).toISOString())
+    .gt('created_at', new Date(Date.now() - 24 * 3600_000).toISOString())
+    .limit(20);
+  for (const v of (data ?? []) as any[]) {
+    // Claim the warning first so two server instances never both send it.
+    const { data: marked } = await db.from('videos').update({ error: STALL_MARK }).eq('id', v.id).is('error', null).select('id');
+    if (!marked?.length) continue;
+    await notifyTrainer(v.trainers, `⚠️ A video from *${v.clients?.full_name ?? 'a client'}* has been waiting more than 10 minutes for analysis. The video worker does not seem to be running – please check the video-worker service on Render. It will be analysed automatically once the worker is up.`);
+    if (v.source === 'client_whatsapp' && v.clients?.phone) {
+      const t = `Sorry, your video analysis is taking longer than usual. It's saved and you'll get your results here as soon as it's done – ${v.trainers?.full_name ?? 'your trainer'} has been told.`;
+      await logOutbound(v.trainer_id, v.clients.id, v.clients.phone, t, await sendText(v.clients.phone, t).catch(() => []));
+    }
+  }
 }
 
 async function sendDueReminders() {

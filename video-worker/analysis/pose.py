@@ -43,7 +43,8 @@ def extract_pose(video_path: str, model_path: str | None = None) -> PoseTrack:
     from mediapipe.tasks import python as mp_python
     from mediapipe.tasks.python import vision
 
-    model_path = model_path or os.environ.get("POSE_MODEL_PATH", "/models/pose_landmarker_full.task")
+    variant = os.environ.get("POSE_MODEL", "full").strip().lower()
+    model_path = model_path or os.environ.get("POSE_MODEL_PATH") or f"/models/pose_landmarker_{'lite' if variant == 'lite' else 'full'}.task"
     options = vision.PoseLandmarkerOptions(
         base_options=mp_python.BaseOptions(model_asset_path=model_path),
         running_mode=vision.RunningMode.VIDEO,

@@ -12,7 +12,10 @@ import numpy as np
 MIN_SECONDS = float(os.environ.get("MIN_VIDEO_SECONDS", "1.5"))
 # Longest video accepted at all, and the part of it that is analysed.
 MAX_UPLOAD_SECONDS = float(os.environ.get("MAX_VIDEO_UPLOAD_SECONDS", "180"))
-MAX_SECONDS = float(os.environ.get("MAX_VIDEO_SECONDS", "90"))
+MAX_SECONDS = float(os.environ.get("MAX_VIDEO_SECONDS", "60"))
+# Frames per second fed to pose tracking: the main cost of an analysis. 10 fps is plenty for rep timing.
+ANALYSIS_FPS = int(os.environ.get("ANALYSIS_FPS", "10"))
+MAX_SIDE = int(os.environ.get("ANALYSIS_MAX_SIDE", "960"))
 MAX_BYTES = int(float(os.environ.get("MAX_VIDEO_MB", "64")) * 1048576)
 MIN_SIDE = 144
 
@@ -73,11 +76,11 @@ def probe(path: str) -> dict:
 
 
 def normalise(src: str, dst: str):
-    """Max 720p, 15 fps, no audio, first MAX_SECONDS seconds, rotation applied."""
+    """Long side ≤ MAX_SIDE, ANALYSIS_FPS fps, no audio, first MAX_SECONDS seconds, rotation applied."""
     subprocess.run(
         ["ffmpeg", "-y", "-loglevel", "error", "-i", src, "-t", str(MAX_SECONDS),
-         "-vf", "scale='if(gt(iw,ih),min(1280,iw),-2)':'if(gt(iw,ih),-2,min(1280,ih))',fps=15",
-         "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-pix_fmt", "yuv420p", dst],
+         "-vf", f"scale='if(gt(iw,ih),min({MAX_SIDE},iw),-2)':'if(gt(iw,ih),-2,min({MAX_SIDE},ih))',fps={ANALYSIS_FPS}",
+         "-an", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "24", "-pix_fmt", "yuv420p", dst],
         check=True, timeout=600,
     )
 

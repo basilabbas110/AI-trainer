@@ -4,9 +4,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libgl1 l
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-# MediaPipe pose model (Tasks API)
-RUN mkdir -p /models && curl -fsSL -o /models/pose_landmarker_full.task \
-    https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/latest/pose_landmarker_full.task
-ENV POSE_MODEL_PATH=/models/pose_landmarker_full.task
+# MediaPipe pose models (Tasks API). POSE_MODEL=full (default, more accurate) or lite (~2x faster)
+RUN mkdir -p /models && for v in full lite; do curl -fsSL -o /models/pose_landmarker_$v.task \
+    https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_$v/float16/latest/pose_landmarker_$v.task; done
+ENV PYTHONUNBUFFERED=1
 COPY . .
 CMD ["python", "-u", "worker.py"]
