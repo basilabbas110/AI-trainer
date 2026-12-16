@@ -790,7 +790,7 @@ export const trainerTools: Tool[] = [
 
       if (bucket === 'client-videos') {
         const ex = a.exercise ? await resolveExercise(T(ctx).id, a.exercise, false) : null;
-        ok(await db.from('videos').insert({ id, trainer_id: T(ctx).id, client_id: c.id, storage_path: to, exercise_hint: a.exercise ?? null, exercise_id: ex?.id ?? null, status: 'uploaded' }));
+        ok(await db.from('videos').insert({ id, trainer_id: T(ctx).id, client_id: c.id, storage_path: to, exercise_hint: a.exercise ?? null, exercise_id: ex?.id ?? null, status: 'uploaded', source: 'trainer_whatsapp' }));
         return { queued_for_analysis: true, client: c.full_name, note: 'Tell the trainer the analysis will arrive in a minute or two.' };
       }
       if (bucket === 'client-images') {

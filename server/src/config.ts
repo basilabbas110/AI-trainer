@@ -71,6 +71,12 @@ export const config = {
     clientSecret: optional('GOOGLE_CLIENT_SECRET'),
   },
 
+  // Exercise videos received on WhatsApp. Duration is checked by the video worker (ffprobe).
+  video: {
+    maxBytes: Number(process.env.MAX_VIDEO_MB ?? 64) * 1048576,
+    maxSeconds: Number(process.env.MAX_VIDEO_UPLOAD_SECONDS ?? 180),
+  },
+
   remindersEnabled: (process.env.REMINDERS_ENABLED ?? 'true') !== 'false',
   // A number the bot doesn't know gets its own client profile and onboarding (single-trainer bots only).
   autoCreateClients: (process.env.AUTO_CREATE_CLIENTS ?? 'true') !== 'false',

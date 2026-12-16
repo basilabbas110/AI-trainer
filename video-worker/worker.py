@@ -1,15 +1,16 @@
 """
 Video analysis worker.
 
-Loop: claim the next uploaded video (Supabase RPC claim_next_video) → download →
-normalise with FFmpeg → MediaPipe pose → recognise exercise → biomechanics →
-grounded feedback → compare with previous video → save analysis → WhatsApp the trainer.
+Loop: claim the next uploaded video (Supabase RPC claim_next_video) → download → validate
+(ffprobe: size, format, streams, resolution, duration) → normalise with FFmpeg → transcribe
+speech (optional) → MediaPipe pose → recognise the exercise (OpenAI vision) → biomechanics,
+rep counting and form checks → structured report → save → WhatsApp the client (when the
+client sent the video) and the trainer.
 """
 from __future__ import annotations
 
 import json
 import os
-import subprocess
 import tempfile
 import time
 import traceback
@@ -18,9 +19,12 @@ from datetime import datetime, timezone
 import requests
 from supabase import create_client
 
-from analysis.ai import coaching_feedback, recognise
-from analysis.metrics import analyse, family_for
+from analysis import ai
+from analysis.exercises import family_for
+from analysis.media import VideoRejected, extract_audio, frame_stats, normalise, probe, spoken_count
+from analysis.metrics import REP_RELIABLE, analyse
 from analysis.pose import extract_pose, keyframes_b64, thumbnail_jpeg
+from analysis.report import build_report, client_message, grade_quality, trainer_message
 
 SB = create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SERVICE_ROLE_KEY"])
 WA_TOKEN = os.environ.get("WHATSAPP_TOKEN")
@@ -32,54 +36,76 @@ WHAPI_TOKEN = os.environ.get("WHAPI_TOKEN")
 WHAPI_API_URL = os.environ.get("WHAPI_API_URL", "https://gate.whapi.cloud").rstrip("/")
 DASHBOARD_URL = os.environ.get("DASHBOARD_URL", "")
 POLL_SECONDS = float(os.environ.get("POLL_SECONDS", "5"))
-MODEL_VERSION = "mediapipe-pose-landmarker+heuristic-v1"
+# auto: clients who send a video get their results on WhatsApp right away. off: trainer only.
+CLIENT_NOTIFICATIONS = os.environ.get("CLIENT_VIDEO_NOTIFICATIONS", "auto").strip().lower()
+TRANSCRIBE_AUDIO = os.environ.get("VIDEO_AUDIO_TRANSCRIPTION", "true").strip().lower() != "false"
+MODEL_VERSION = "mediapipe-pose-landmarker+openai-vision+heuristic-v2"
 RECOGNITION_MIN_CONFIDENCE = 0.6
-MAX_SECONDS = int(os.environ.get("MAX_VIDEO_SECONDS", "90"))
+RECOGNISED_MIN_CONFIDENCE = 0.4
 
 
 def log(*a):
     print(datetime.now().isoformat(timespec="seconds"), *a, flush=True)
 
 
-def send_whatsapp(to: str | None, text: str):
+# ---------------------------------------------------------------- WhatsApp
+
+def send_whatsapp(to: str | None, text: str) -> str | None:
+    """Send a text message; returns the WhatsApp message id, or None if it was not sent."""
     if not to:
-        return
+        return None
     try:
         if USE_WHAPI:
             if not WHAPI_TOKEN:
-                return
+                return None
             r = requests.post(
                 f"{WHAPI_API_URL}/messages/text",
                 headers={"Authorization": f"Bearer {WHAPI_TOKEN}"},
-                json={"to": to.lstrip("+"), "body": text[:4000]},
+                json={"to": "".join(ch for ch in to if ch.isdigit()), "body": text[:4000]},
                 timeout=20,
             )
             if not r.ok:
                 log("whatsapp send failed", r.status_code, r.text[:1000])
-            return
+                return None
+            body = r.json()
+            return (body.get("message") or {}).get("id") or body.get("id")
         if not (WA_TOKEN and WA_PHONE_ID):
-            return
+            return None
         r = requests.post(
             f"https://graph.facebook.com/{WA_VERSION}/{WA_PHONE_ID}/messages",
             headers={"Authorization": f"Bearer {WA_TOKEN}"},
-            json={"messaging_product": "whatsapp", "to": to.lstrip("+"), "type": "text", "text": {"body": text[:4000]}},
+            json={"messaging_product": "whatsapp", "to": "".join(ch for ch in to if ch.isdigit()), "type": "text",
+                  "text": {"body": text[:4000]}},
             timeout=20,
         )
         if not r.ok:
             log("whatsapp send failed", r.status_code, r.text[:1000])
+            return None
+        return ((r.json().get("messages") or [{}])[0]).get("id")
     except Exception as e:  # noqa: BLE001
         log("whatsapp send failed", e)
+        return None
 
 
-def normalise(src: str, dst: str):
-    """Max 720p, 15 fps, no audio, first MAX_SECONDS seconds, rotation applied."""
-    subprocess.run(
-        ["ffmpeg", "-y", "-loglevel", "error", "-i", src, "-t", str(MAX_SECONDS),
-         "-vf", "scale='if(gt(iw,ih),min(1280,iw),-2)':'if(gt(iw,ih),-2,min(1280,ih))',fps=15",
-         "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "26", dst],
-        check=True,
-    )
+def notify_client(video: dict, client: dict, text: str) -> bool:
+    """Message the client about their own video and log it in the conversation history."""
+    if CLIENT_NOTIFICATIONS == "off" or video.get("source") != "client_whatsapp" or not client.get("phone"):
+        return False
+    msg_id = send_whatsapp(client["phone"], text)
+    if not msg_id:
+        return False
+    try:
+        SB.table("whatsapp_messages").upsert({
+            "trainer_id": video["trainer_id"], "client_id": video["client_id"], "wa_message_id": msg_id,
+            "direction": "outbound", "from_number": "bot", "to_number": client["phone"], "type": "text", "body": text,
+        }, on_conflict="wa_message_id", ignore_duplicates=True).execute()
+        SB.table("videos").update({"client_notified_at": datetime.now(timezone.utc).isoformat()}).eq("id", video["id"]).execute()
+    except Exception as e:  # noqa: BLE001
+        log("logging client message failed", e)
+    return True
 
+
+# ---------------------------------------------------------------- catalogue
 
 def catalogue(trainer_id: str) -> list[dict]:
     r = SB.table("exercises").select("id,name,category,aliases").or_(f"trainer_id.is.null,trainer_id.eq.{trainer_id}").execute()
@@ -90,9 +116,12 @@ def match_exercise(name: str | None, cat: list[dict]) -> dict | None:
     if not name:
         return None
     n = name.lower().strip()
-    for e in cat:
-        if e["name"].lower() == n or n in [a.lower() for a in (e.get("aliases") or [])]:
-            return e
+    exact = [e for e in cat if e["name"].lower() == n]
+    if exact:
+        return exact[0]
+    alias = [e for e in cat if n in [a.lower() for a in (e.get("aliases") or [])]]
+    if alias:
+        return alias[0]
     hits = [e for e in cat if e["name"].lower() in n or n in e["name"].lower()]
     return hits[0] if len(hits) == 1 else None
 
@@ -112,41 +141,86 @@ def score_of(a: dict, key: str | None = None):
     return (a.get("scores") or {}).get(key)
 
 
+def resolve_exercise(video: dict, recog: dict, cat: list[dict], flags: set[str]) -> tuple[dict | None, str | None, float]:
+    """Trainer-confirmed exercise > caption (checked against the vision model) > vision model."""
+    rec_conf = recog["confidence"]
+    rec_ex = match_exercise(recog.get("exercise"), cat)
+    rec_name = rec_ex["name"] if rec_ex else recog.get("exercise")
+    if video.get("exercise_id"):
+        ex = next((e for e in cat if e["id"] == video["exercise_id"]), None)
+        if ex:
+            return ex, ex["name"], 1.0
+    hint_ex = match_exercise(video.get("exercise_hint"), cat)
+    if hint_ex:
+        same = rec_name is not None and family_for(rec_name, rec_ex and rec_ex.get("category")) == family_for(hint_ex["name"], hint_ex.get("category"))
+        if not same and rec_name and rec_conf >= 0.75:
+            flags.add("caption_mismatch")  # the video clearly shows something else than the caption says
+            return rec_ex, rec_name, rec_conf
+        return hint_ex, hint_ex["name"], max(0.9, rec_conf) if same else 0.8
+    return rec_ex, rec_name, rec_conf
+
+
+# ---------------------------------------------------------------- pipeline
+
+def transcribe_video(raw: str, tmp: str, info: dict) -> str | None:
+    if not (TRANSCRIBE_AUDIO and info.get("has_audio")):
+        return None
+    try:
+        audio = os.path.join(tmp, "audio.mp3")
+        volume = extract_audio(raw, audio)
+        if volume is None or volume < -50:  # silent / no usable sound
+            return None
+        return ai.transcribe(audio)
+    except Exception as e:  # noqa: BLE001 - audio is optional context only
+        log("transcription skipped", e)
+        return None
+
+
 def process(video: dict):
     vid, trainer_id, client_id = video["id"], video["trainer_id"], video["client_id"]
     trainer = SB.table("trainers").select("*").eq("id", trainer_id).single().execute().data
-    client = SB.table("clients").select("full_name").eq("id", client_id).single().execute().data
-    log("processing", vid, client["full_name"])
+    client = SB.table("clients").select("full_name,phone").eq("id", client_id).single().execute().data
+    log("processing", vid, client["full_name"], video.get("source"))
 
     with tempfile.TemporaryDirectory() as tmp:
         raw = os.path.join(tmp, "raw")
         norm = os.path.join(tmp, "norm.mp4")
         with open(raw, "wb") as f:
             f.write(SB.storage.from_("client-videos").download(video["storage_path"]))
+        info = probe(raw)  # raises VideoRejected
         normalise(raw, norm)
+        transcript = transcribe_video(raw, tmp, info)
 
         track = extract_pose(norm)
+        stats = frame_stats(norm)
         cat = catalogue(trainer_id)
 
-        # 1) Exercise: trainer-confirmed > hint match > vision model
-        recog = recognise(keyframes_b64(norm), [e["name"] for e in cat], video.get("exercise_hint"))
-        exercise = None
-        if video.get("exercise_id"):
-            exercise = next((e for e in cat if e["id"] == video["exercise_id"]), None)
-        exercise = exercise or match_exercise(video.get("exercise_hint"), cat) or match_exercise(recog.get("exercise"), cat)
-        confidence = 1.0 if (video.get("exercise_id") or match_exercise(video.get("exercise_hint"), cat)) else recog["confidence"]
-        ex_name = exercise["name"] if exercise else (recog.get("exercise") or "Unknown exercise")
-
-        # 2) Biomechanics
-        fam = family_for(ex_name, exercise.get("category") if exercise else None)
-        a = analyse(track, fam)
-        flags = set(a.flags)
+        # 1) Exercise recognition
+        flags: set[str] = set()
+        recog = ai.recognise(keyframes_b64(norm, count=8), [e["name"] for e in cat], video.get("exercise_hint"), transcript)
+        exercise, ex_name, confidence = resolve_exercise(video, recog, cat, flags)
+        recognised = bool(ex_name) and confidence >= RECOGNISED_MIN_CONFIDENCE
         if confidence < RECOGNITION_MIN_CONFIDENCE:
             flags.add("low_recognition_confidence")
         if recog.get("camera_view") == "unclear":
             flags.add("poor_camera_angle")
-        if track.detection_rate < 0.3:
-            flags.update({"body_obstructed", "no_person_detected"})
+
+        # 2) Biomechanics, reps and form checks
+        fam = family_for(ex_name, exercise.get("category") if exercise else None) if recognised else None
+        a = analyse(track, fam)
+        flags.update(a.flags)
+        spoken = spoken_count(transcript)
+        if spoken is not None:
+            a.metrics["spoken_count"] = spoken
+            if a.rep_count is not None and abs(spoken - a.rep_count) > 1:
+                flags.add("rep_count_disagrees_with_audio")
+                a.rep_confidence = round(max(0.0, a.rep_confidence - 0.25), 3)
+                if a.rep_confidence < REP_RELIABLE:
+                    a.rep_count, a.incomplete_reps = None, None
+                    flags.add("low_rep_confidence")
+        quality, problems, tips = grade_quality(track.detection_rate, a, stats, info)
+        if info["truncated"]:
+            flags.add("truncated")
 
         # 3) Comparison with the previous analysis of the same exercise
         prev = previous_analysis(client_id, exercise["id"] if exercise else None, vid)
@@ -159,89 +233,96 @@ def process(video: dict):
                 "deltas": {k: round(v - float(score_of(prev, k)), 1) for k, v in a.scores.items() if score_of(prev, k) is not None},
             }
 
-        analysis_payload = {
-            "reps": len(a.reps), "rep_confidence": a.rep_confidence, "scores": a.scores, "overall": a.overall,
-            "issues": a.issues, "strengths": a.strengths, "quality_flags": sorted(flags), "metrics": a.metrics,
-            "variation": recog.get("variation"),
+        # 4) Report: numbers are measured; the model only words them
+        facts = {
+            "repetitions": a.rep_count, "incomplete_repetitions": a.incomplete_reps, "form_score_out_of_10": None if a.overall is None else round(a.overall / 10),
+            "scores_out_of_100": a.scores, "measured_issues": [{k: i[k] for k in ("label", "detail", "cue", "severity") if k in i} for i in a.issues],
+            "strengths": a.strengths, "assessed": a.assessed, "not_assessed": a.not_assessed, "camera_view": a.view,
+            "video_quality": quality, "video_quality_problems": problems, "quality_flags": sorted(flags),
+            "clearly_visible_notes": [n["note"] for n in recog["visual_notes"]], "compared_to_previous": comparison,
+            "hold_seconds": a.metrics.get("hold_seconds"), "cadence_spm": a.metrics.get("cadence_spm"),
         }
-        unreliable = {"no_person_detected", "body_obstructed"} & flags or a.overall is None
-        feedback = (
-            "The analysis could not be completed reliably: "
-            + ", ".join(f.replace("_", " ") for f in sorted(flags))
-            + ". Please re-film with the whole body in frame, side-on or 45°, in good light."
-            if unreliable else coaching_feedback(ex_name, analysis_payload, comparison)
+        wording: dict = {}
+        if recognised and quality != "Unusable":
+            try:
+                wording = ai.report_wording(ex_name, facts)
+            except Exception as e:  # noqa: BLE001 - fall back to the deterministic wording
+                log("report wording failed", e)
+        report = build_report(
+            exercise_name=ex_name, variation=recog.get("variation"), confidence=confidence, analysis=a, quality=quality,
+            quality_problems=problems, tips=tips, wording=wording, visual_notes=recog["visual_notes"], recognised=recognised,
+            truncated=info["truncated"],
         )
+        insufficient = report["analysis_status"] == "insufficient_quality"
+        feedback = wording.get("trainer_feedback") or (
+            "The analysis could not be completed reliably: " + ", ".join(problems or ["the movement was not clearly visible"])
+            + ". Ask the client to re-film with the whole body in frame, side-on or 45°, in good light."
+            if insufficient else "; ".join(f"{i['label']}: {i['cue']}" for i in a.issues[:2]) or "No form issues detected.")
 
-        # 4) Save pose data + thumbnail
+        # 5) Save pose data, thumbnail and the analysis
         base = video["storage_path"].rsplit(".", 1)[0]
         pose_path = f"{base}.pose.json"
         SB.storage.from_("client-videos").upload(pose_path, json.dumps(track.to_json()).encode(), {"content-type": "application/json", "upsert": "true"})
-        thumb = thumbnail_jpeg(norm, a.reps[0].bottom if a.reps else 0.5)
+        thumb = thumbnail_jpeg(norm, a.reps[0].peak if a.reps else 0.5)
         thumb_path = None
         if thumb:
             thumb_path = f"{base}.jpg"
             SB.storage.from_("client-videos").upload(thumb_path, thumb, {"content-type": "image/jpeg", "upsert": "true"})
 
+        metrics = {k: v for k, v in a.metrics.items() if not k.startswith("_")}
+        metrics.update(probe=info, frame_stats=stats, recognition={k: recog.get(k) for k in ("exercise", "variation", "confidence", "camera_view", "equipment", "person_visible")})
+        issues = a.issues + [{"label": n["note"], "severity": "low", "source": "visual"} for n in recog["visual_notes"]]
         row = SB.table("video_analyses").insert({
             "trainer_id": trainer_id, "video_id": vid, "client_id": client_id,
             "detected_exercise_id": exercise["id"] if exercise else None,
             "detected_variation": recog.get("variation"),
             "recognition_confidence": round(confidence, 3),
-            "rep_count": len(a.reps) if a.reps else None,
-            "rep_count_confidence": a.rep_confidence,
-            "overall_score": None if unreliable else a.overall,
-            "scores": {} if unreliable else a.scores,
-            "strengths": [] if unreliable else a.strengths,
-            "issues": a.issues,
+            "rep_count": report["repetitions"],
+            "rep_count_confidence": a.rep_confidence if a.reps else None,
+            "overall_score": None if insufficient else a.overall,
+            "scores": {} if insufficient else a.scores,
+            "strengths": [] if insufficient else a.strengths,
+            "issues": issues,
             "coaching_feedback": feedback,
             "quality_flags": sorted(flags),
             "compared_to_analysis_id": comparison["previous_analysis_id"] if comparison else None,
             "comparison": comparison,
+            "metrics": metrics,
             "pose_data_path": pose_path,
             "model_version": MODEL_VERSION,
+            "report": report,
+            "transcript": transcript,
         }).execute().data[0]
 
         SB.table("videos").update({
-            "status": "needs_review" if flags else "analysed",
+            "status": "analysed" if report["analysis_status"] == "completed" and not (flags - {"truncated"}) else "needs_review",
             "exercise_id": exercise["id"] if exercise else video.get("exercise_id"),
-            "duration_seconds": round(float(track.times[-1]), 2) if len(track.times) else None,
+            "duration_seconds": info["duration"], "size_bytes": info["size_bytes"],
             "thumbnail_path": thumb_path, "error": None,
         }).eq("id", vid).execute()
 
-    # 5) Tell the trainer
-    lines = [f"🎥 *AI analysis – {ex_name}*", f"Client: *{client['full_name']}*"]
-    if recog.get("variation"):
-        lines.append(f"Variation: {recog['variation']}")
-    if not unreliable:
-        lines.append(f"Score: *{a.overall:.0f}/100* (heuristic, please review)")
-        names = {"posture": "Posture", "range_of_motion": "Range of motion", "stability": "Stability", "movement_control": "Movement control"}
-        lines += [f"• {names[k]}: {v:.0f}%" for k, v in a.scores.items()]
-        if a.reps:
-            lines.append(f"Reps counted: {len(a.reps)}" + (" (low confidence)" if a.rep_confidence < 0.6 else ""))
-    if a.strengths and not unreliable:
-        lines.append("\n*Strengths*\n" + "\n".join(f"• {s}" for s in a.strengths))
-    timed = [i for i in a.issues if "at" in i or "t_start" in i]
-    if a.issues:
-        lines.append("\n*Areas to review*")
-        for i in a.issues[:4]:
-            ts = f" @ {i.get('at', i.get('t_start')):.1f}s" if i in timed else ""
-            lines.append(f"• {i['label']}{ts}")
-    lines.append(f"\n{feedback}")
-    if comparison:
-        d = comparison["overall_delta"]
-        lines.append(f"\nVs {comparison['previous_date']}: {'+' if d >= 0 else ''}{d} points")
-    if flags:
-        lines.append(f"\n⚠️ Check: {', '.join(f.replace('_', ' ') for f in sorted(flags))}")
-    lines.append(f"\nSaved to {client['full_name']} / Exercises / {exercise['category'] if exercise and exercise.get('category') else ex_name}")
-    lines.append('Reply e.g. "that was a front squat, 6 reps" to correct it.')
-    if DASHBOARD_URL:
-        lines.append(f"{DASHBOARD_URL}/clients/{client_id}?tab=videos")
-    send_whatsapp(trainer.get("whatsapp_number"), "\n".join(lines))
-    log("done", vid, row["id"])
+    # 6) Tell the client (their own video) and the trainer
+    first = (client["full_name"] or "there").split(" ")[0]
+    notified = notify_client(video, client, client_message(report, first, trainer.get("full_name") or "Your trainer", wording.get("client_summary")))
+    folder = exercise["category"] if exercise and exercise.get("category") else (ex_name or "Unsorted")
+    link = f"{DASHBOARD_URL}/clients/{client_id}?tab=videos" if DASHBOARD_URL else None
+    send_whatsapp(trainer.get("whatsapp_number"), trainer_message(report, client["full_name"], sorted(flags), comparison, feedback, folder, notified, link))
+    log("done", vid, row["id"], report["analysis_status"])
+
+
+# ---------------------------------------------------------------- failures
+
+def fail(video: dict, reason: str, client_text: str | None, trainer_text: str):
+    SB.table("videos").update({"status": "failed", "error": reason[:500], "locked_at": datetime.now(timezone.utc).isoformat()}).eq("id", video["id"]).execute()
+    client = SB.table("clients").select("full_name,phone").eq("id", video["client_id"]).single().execute().data or {}
+    trainer = SB.table("trainers").select("whatsapp_number").eq("id", video["trainer_id"]).single().execute().data or {}
+    notified = bool(client_text) and notify_client(video, client, client_text)
+    send_whatsapp(trainer.get("whatsapp_number"), trainer_text.replace("{client}", client.get("full_name") or "a client")
+                  + ("\nThe client has been told how to re-send it." if notified else ""))
 
 
 def main():
-    log("video worker started")
+    log("video worker started", "client notifications:", CLIENT_NOTIFICATIONS)
     while True:
         try:
             claimed = SB.rpc("claim_next_video").execute().data or []
@@ -255,14 +336,20 @@ def main():
         video = claimed[0]
         try:
             process(video)
+        except VideoRejected as e:
+            # Validation failures are final: retrying the same file gives the same answer.
+            log("rejected", video["id"], e.code)
+            fail(video, f"{e.code}: {e.message}", f"⚠️ {e.message}", "⚠️ A video for *{client}* couldn't be analysed: " + e.message)
         except Exception as e:  # noqa: BLE001
             traceback.print_exc()
-            final = video.get("attempts", 1) >= 3
-            SB.table("videos").update({"status": "failed" if final else "uploaded", "error": str(e)[:500],
-                                       "locked_at": datetime.now(timezone.utc).isoformat()}).eq("id", video["id"]).execute()
-            if final:
-                trainer = SB.table("trainers").select("whatsapp_number").eq("id", video["trainer_id"]).single().execute().data
-                send_whatsapp(trainer.get("whatsapp_number"), "⚠️ I couldn't analyse a video you sent (it may be corrupted or too short). Please try sending it again.")
+            if video.get("attempts", 1) >= 3:
+                fail(video, str(e), "⚠️ Sorry, I couldn't analyse your video this time – your trainer has been notified. "
+                                    "You can also try sending it again.",
+                     "⚠️ I couldn't analyse a video for *{client}* (it may be corrupted, or the analysis service is unavailable). "
+                     "Please try sending it again.")
+            else:
+                SB.table("videos").update({"status": "uploaded", "error": str(e)[:500],
+                                           "locked_at": datetime.now(timezone.utc).isoformat()}).eq("id", video["id"]).execute()
 
 
 if __name__ == "__main__":

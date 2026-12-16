@@ -77,9 +77,21 @@ export default function VideoReview({ video, analysis, exercises, onChanged, rea
 
           {analysis && (
             <>
+              {analysis.report && (
+                <div className="row small" style={{ flexWrap: 'wrap', gap: 6 }}>
+                  {analysis.report.form_score != null && <span className="badge">Form {analysis.report.form_score}/10</span>}
+                  <span className={`badge ${analysis.report.analysis_status === 'completed' ? '' : 'warn'}`}>{label(analysis.report.analysis_status)}</span>
+                  <span className={`badge ${['Good', 'Fair'].includes(analysis.report.video_quality) ? '' : 'warn'}`}>Video {String(analysis.report.video_quality).toLowerCase()}</span>
+                  {analysis.report.hold_seconds != null && <span className="badge">Hold {Math.round(analysis.report.hold_seconds)} s</span>}
+                  {analysis.report.cadence_spm != null && <span className="badge">{analysis.report.cadence_spm} steps/min</span>}
+                  {video.client_notified_at && <span className="badge">Sent to client</span>}
+                </div>
+              )}
+              {analysis.report?.posture_analysis && <p className="small" style={{ margin: 0 }}><strong>Posture:</strong> {analysis.report.posture_analysis}</p>}
               {Object.entries(analysis.scores ?? {}).map(([k, v]) => <ScoreBar key={k} name={k} value={Number(v)} />)}
               <div className="small">
                 Reps: <strong>{ov.rep_count ?? analysis.rep_count ?? '—'}</strong>
+                {analysis.report?.incomplete_repetitions ? <span className="muted"> ({analysis.report.incomplete_repetitions} incomplete)</span> : null}
                 {analysis.rep_count_confidence !== null && analysis.rep_count_confidence < 0.6 && <span className="badge warn" style={{ marginLeft: 6 }}>low confidence</span>}
                 {analysis.recognition_confidence !== null && <span className="muted"> · recognition {Math.round(analysis.recognition_confidence * 100)}%</span>}
               </div>
@@ -99,7 +111,13 @@ export default function VideoReview({ video, analysis, exercises, onChanged, rea
                   </ul>
                 </div>
               )}
+              {analysis.report?.recommendations?.length > 0 && (
+                <div><strong className="small">Recommendations</strong><ul style={{ margin: '4px 0', paddingLeft: 18 }}>{analysis.report.recommendations.map((r: string) => <li key={r}>{r}</li>)}</ul></div>
+              )}
               <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{ov.coaching_feedback ?? analysis.coaching_feedback}</p>
+              {analysis.report?.not_assessed?.length > 0 && (
+                <div className="small muted">Not assessed: {analysis.report.not_assessed.join('; ')}</div>
+              )}
               {analysis.comparison && (
                 <div className="small">Vs {analysis.comparison.previous_date}: <strong>{analysis.comparison.overall_delta > 0 ? '+' : ''}{analysis.comparison.overall_delta}</strong> points</div>
               )}

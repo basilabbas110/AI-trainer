@@ -13,9 +13,17 @@ import { downloadMedia, markRead, sendText, type InboundMessage } from './whatsa
 
 const EXT: Record<string, string> = {
   'video/mp4': '.mp4', 'video/quicktime': '.mov', 'video/3gpp': '.3gp', 'video/webm': '.webm',
+  'video/x-matroska': '.mkv', 'video/x-msvideo': '.avi', 'video/x-m4v': '.m4v', 'video/mpeg': '.mpeg',
   'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp',
   'audio/ogg': '.ogg', 'audio/mpeg': '.mp3', 'audio/mp4': '.m4a', 'audio/aac': '.aac', 'audio/amr': '.amr',
 };
+
+/** Video containers FFmpeg decodes reliably. Anything else is refused with a clear message. */
+const VIDEO_TYPES = new Set(['video/mp4', 'video/quicktime', 'video/3gpp', 'video/webm', 'video/x-matroska', 'video/x-msvideo', 'video/x-m4v', 'video/mpeg']);
+const VIDEO_FILE_EXT = /\.(mp4|mov|3gp|webm|mkv|avi|m4v|mpe?g)$/i;
+
+/** Thrown for media we deliberately refuse; the message is shown to the sender as is. */
+class MediaRejected extends Error {}
 
 /** Messages from one sender are processed strictly in order. */
 const queues = new Map<string, Promise<void>>();
@@ -114,8 +122,22 @@ export async function handleInbound(msg: InboundMessage) {
   if (msg.mediaId && ['audio', 'video', 'image', 'document'].includes(msg.type)) {
    try {
     const { data, mimeType } = await downloadMedia(msg.mediaId);
-    const base = mimeType.split(';')[0];
-    const bucket = msg.type === 'audio' ? 'voice-notes' : msg.type === 'video' || base.startsWith('video/') ? 'client-videos' : 'client-images';
+    let base = mimeType.split(';')[0].trim().toLowerCase();
+    // The download may report a generic type; the webhook's own mime type is then more precise.
+    if (base === 'application/octet-stream' && msg.mimeType) base = msg.mimeType.split(';')[0].trim().toLowerCase();
+    const isVideo = msg.type === 'video' || base.startsWith('video/') || (msg.type === 'document' && VIDEO_FILE_EXT.test(msg.filename ?? ''));
+    const bucket = msg.type === 'audio' ? 'voice-notes' : isVideo ? 'client-videos' : 'client-images';
+    if (bucket === 'client-videos') {
+      const byExt = msg.filename?.match(VIDEO_FILE_EXT)?.[1]?.toLowerCase();
+      if (!VIDEO_TYPES.has(base) && byExt) base = Object.keys(EXT).find((k) => EXT[k] === `.${byExt === 'mpg' ? 'mpeg' : byExt}`) ?? base;
+      if (!VIDEO_TYPES.has(base)) {
+        throw new MediaRejected(`That video format (${base || 'unknown'}) isn't supported. Please send it as a normal WhatsApp video (MP4 or MOV).`);
+      }
+      if (data.length === 0) throw new MediaRejected('That video arrived empty. Please send it again.');
+      if (data.length > config.video.maxBytes) {
+        throw new MediaRejected(`That video is ${(data.length / 1048576).toFixed(0)} MB; the limit is ${Math.round(config.video.maxBytes / 1048576)} MB. Please trim it to one set (under ${config.video.maxSeconds} seconds) and send it again.`);
+      }
+    }
     // Client media goes straight into their folder; trainer media waits in the inbox until the agent files it.
     const folder = role === 'client' ? `${trainer.id}/${client!.id}/from-client` : `${trainer.id}/_inbox`;
     const path = `${folder}/${msg.id.replace(/[^\w.-]/g, '')}${EXT[base] ?? ''}`;
@@ -132,8 +154,16 @@ export async function handleInbound(msg: InboundMessage) {
       text = `[${kind} media_ref=${bucket}:${path}] ${msg.caption ?? ''}`.trim();
     } else {
       if (bucket === 'client-videos') {
-        await db.from('videos').insert({ trainer_id: trainer.id, client_id: client!.id, storage_path: path, exercise_hint: msg.caption ?? null, status: 'uploaded' });
-        text = `[The client sent an exercise video; it has been queued for the trainer's review.] ${msg.caption ?? ''}`;
+        const ins = await db.from('videos').insert({
+          trainer_id: trainer.id, client_id: client!.id, storage_path: path, exercise_hint: msg.caption ?? null, status: 'uploaded',
+          source: 'client_whatsapp', wa_media_id: msg.mediaId, mime_type: base, size_bytes: data.length, recorded_at: msg.timestamp.toISOString(),
+        });
+        if (ins.error) throw new Error(`video queue failed: ${ins.error.message}`);
+        await db.from('whatsapp_messages').update(patch).eq('id', logged.data.id);
+        // Answer straight away; the video worker sends the full analysis when it is ready.
+        const ack = `🎥 Got your video${msg.caption ? ` (“${msg.caption.trim().slice(0, 60)}”)` : ''}! I'm analysing your exercise form now — you'll get your results here in a minute or two.`;
+        await logOutbound(trainer.id, client!.id, msg.from, ack, await sendText(msg.from, ack));
+        return;
       } else {
         await db.from('client_photos').insert({ trainer_id: trainer.id, client_id: client!.id, storage_path: path, caption: msg.caption ?? null });
         text = `[The client sent a photo; it was saved to their folder.] ${msg.caption ?? ''}`;
@@ -145,7 +175,9 @@ export async function handleInbound(msg: InboundMessage) {
     if (Object.keys(patch).length) await db.from('whatsapp_messages').update(patch).eq('id', logged.data.id);
     const what = msg.type === 'audio' ? 'voice note' : msg.type;
     const why = e?.status === 429 ? ' (the speech-to-text service has reached its limit for now)' : '';
-    const t = role === 'trainer'
+    const t = e instanceof MediaRejected
+      ? `⚠️ ${e.message}`
+      : role === 'trainer'
       ? `⚠️ I couldn't read that ${what}${why}. Please type it, or try again in a minute.`
       : `⚠️ Sorry, I couldn't receive that ${what}. Please try again, or type your message.`;
     await logOutbound(trainer.id, client?.id ?? null, msg.from, t, await sendText(msg.from, t));
