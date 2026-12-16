@@ -1,4 +1,5 @@
 import { DateTime } from 'luxon';
+import { config } from './config.js';
 import { db } from './clients.js';
 import { autoSessionSummaries, issueMissingInvoices } from './business.js';
 import { monthlyPdf, periodData, weeklySummaryText } from './reports.js';
@@ -44,7 +45,13 @@ export function startScheduler() {
  * The worker clears `error` when it processes the video.
  */
 const STALL_MARK = 'stalled: waiting for the video worker';
+let lastKeepAlive = 0;
 async function stalledVideos() {
+  const every = config.video.workerKeepAliveHours * 3600_000;
+  if (every > 0 && Date.now() - lastKeepAlive > every) {
+    lastKeepAlive = Date.now();
+    await wakeVideoWorker();
+  }
   // Videos waiting for a minute or more: nudge the worker (it may have gone to sleep).
   const { count } = await db.from('videos').select('id', { count: 'exact', head: true })
     .eq('status', 'uploaded').lt('created_at', new Date(Date.now() - 60_000).toISOString())

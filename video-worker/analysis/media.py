@@ -14,8 +14,11 @@ MIN_SECONDS = float(os.environ.get("MIN_VIDEO_SECONDS", "1.5"))
 MAX_UPLOAD_SECONDS = float(os.environ.get("MAX_VIDEO_UPLOAD_SECONDS", "180"))
 MAX_SECONDS = float(os.environ.get("MAX_VIDEO_SECONDS", "60"))
 # Frames per second fed to pose tracking: the main cost of an analysis. 10 fps is plenty for rep timing.
-ANALYSIS_FPS = int(os.environ.get("ANALYSIS_FPS", "10"))
-MAX_SIDE = int(os.environ.get("ANALYSIS_MAX_SIDE", "960"))
+ANALYSIS_FPS = float(os.environ.get("ANALYSIS_FPS", "10"))
+# Upper bound on frames sent to pose tracking: long videos are sampled a little less densely
+# (never below 6 fps, still several samples per rep), so analysis time stays roughly constant.
+MAX_FRAMES = int(os.environ.get("ANALYSIS_MAX_FRAMES", "450"))
+MAX_SIDE = int(os.environ.get("ANALYSIS_MAX_SIDE", "720"))
 MAX_BYTES = int(float(os.environ.get("MAX_VIDEO_MB", "64")) * 1048576)
 MIN_SIDE = 144
 
@@ -75,12 +78,18 @@ def probe(path: str) -> dict:
     }
 
 
-def normalise(src: str, dst: str):
-    """Long side ≤ MAX_SIDE, ANALYSIS_FPS fps, no audio, first MAX_SECONDS seconds, rotation applied."""
+def analysis_fps(duration: float) -> float:
+    window = max(1.0, min(duration, MAX_SECONDS))
+    return round(max(6.0, min(ANALYSIS_FPS, MAX_FRAMES / window)), 2)
+
+
+def normalise(src: str, dst: str, duration: float = MAX_SECONDS):
+    """Long side ≤ MAX_SIDE, adaptive fps, no audio, first MAX_SECONDS seconds, rotation applied."""
+    fps = analysis_fps(duration)
     subprocess.run(
-        ["ffmpeg", "-y", "-loglevel", "error", "-i", src, "-t", str(MAX_SECONDS),
-         "-vf", f"scale='if(gt(iw,ih),min({MAX_SIDE},iw),-2)':'if(gt(iw,ih),-2,min({MAX_SIDE},ih))',fps={ANALYSIS_FPS}",
-         "-an", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "24", "-pix_fmt", "yuv420p", dst],
+        ["ffmpeg", "-y", "-loglevel", "error", "-threads", "0", "-i", src, "-t", str(MAX_SECONDS),
+         "-vf", f"fps={fps},scale='if(gt(iw,ih),min({MAX_SIDE},iw),-2)':'if(gt(iw,ih),-2,min({MAX_SIDE},ih))'",
+         "-an", "-c:v", "libx264", "-preset", "ultrafast", "-tune", "fastdecode", "-crf", "24", "-pix_fmt", "yuv420p", dst],
         check=True, timeout=600,
     )
 

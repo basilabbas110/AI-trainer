@@ -80,6 +80,8 @@ export const config = {
     workerWakeUrl: optional('VIDEO_WORKER_WAKE_URL'),
     // Hugging Face token, only needed when the Space is private.
     workerWakeToken: optional('VIDEO_WORKER_WAKE_TOKEN'),
+    // Ping the worker this often so a free Hugging Face Space never goes to sleep (0 = off).
+    workerKeepAliveHours: Number(process.env.VIDEO_WORKER_KEEPALIVE_HOURS ?? 6),
   },
 
   remindersEnabled: (process.env.REMINDERS_ENABLED ?? 'true') !== 'false',

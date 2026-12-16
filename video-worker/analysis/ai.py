@@ -10,7 +10,9 @@ from .exercises import SUPPORTED
 
 _client: OpenAI | None = None
 MODEL = os.environ.get("OPENAI_VISION_MODEL", os.environ.get("OPENAI_MODEL", "gpt-4.1"))
-TEXT_MODEL = os.environ.get("OPENAI_MODEL", MODEL)
+# Report wording is short and grounded in given facts: a small, fast model is enough.
+TEXT_MODEL = os.environ.get("OPENAI_REPORT_MODEL") or (
+    os.environ.get("OPENAI_MODEL", MODEL) if os.environ.get("OPENAI_BASE_URL") else "gpt-4.1-mini")
 TRANSCRIBE_MODEL = os.environ.get("OPENAI_TRANSCRIBE_MODEL") or (
     "whisper-large-v3-turbo" if "groq.com" in os.environ.get("OPENAI_BASE_URL", "") else "gpt-4o-mini-transcribe")
 
@@ -18,7 +20,8 @@ TRANSCRIBE_MODEL = os.environ.get("OPENAI_TRANSCRIBE_MODEL") or (
 def client() -> OpenAI:
     global _client
     if _client is None:
-        _client = OpenAI()
+        # A slow API must never hold a video for minutes: fail fast and use the fallbacks.
+        _client = OpenAI(timeout=float(os.environ.get("OPENAI_TIMEOUT_SECONDS", "30")), max_retries=1)
     return _client
 
 

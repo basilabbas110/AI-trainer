@@ -180,6 +180,7 @@ def transcribe_video(raw: str, tmp: str, info: dict) -> str | None:
 
 
 def process(video: dict):
+    t_start = time.monotonic()
     vid, trainer_id, client_id = video["id"], video["trainer_id"], video["client_id"]
     trainer = SB.table("trainers").select("*").eq("id", trainer_id).single().execute().data
     client = SB.table("clients").select("full_name,phone").eq("id", client_id).single().execute().data
@@ -191,95 +192,110 @@ def process(video: dict):
         with open(raw, "wb") as f:
             f.write(SB.storage.from_("client-videos").download(video["storage_path"]))
         info = probe(raw)  # raises VideoRejected
-        t0 = time.monotonic()
-        normalise(raw, norm)
-        cat = catalogue(trainer_id)
-        frames = keyframes_b64(norm, count=8)
-
-        # The OpenAI calls (speech, then exercise recognition) run while MediaPipe tracks the pose.
-        def recognition():
-            t = transcribe_video(raw, tmp, info)
-            return t, ai.recognise(frames, [e["name"] for e in cat], video.get("exercise_hint"), t)
-
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            pending = pool.submit(recognition)
+        t_dl = time.monotonic() - t_start
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            # Speech transcription starts on the original file straight away.
+            pending_speech = pool.submit(transcribe_video, raw, tmp, info)
+            normalise(raw, norm, info["duration"])
+            cat = catalogue(trainer_id)
+            frames = keyframes_b64(norm, count=8)
+            # Exercise recognition (OpenAI vision) runs while MediaPipe tracks the pose.
+            pending_recog = pool.submit(ai.recognise, frames, [e["name"] for e in cat], video.get("exercise_hint"))
+            t0 = time.monotonic()
             track = extract_pose(norm)
+            t_pose = time.monotonic() - t0
             stats = frame_stats(norm)
-            transcript, recog = pending.result()
-        log("pose + recognition", f"{time.monotonic() - t0:.1f}s", f"{len(track.times)} frames")
-
-        # 1) Exercise recognition
-        flags: set[str] = set()
-        exercise, ex_name, confidence = resolve_exercise(video, recog, cat, flags)
-        recognised = bool(ex_name) and confidence >= RECOGNISED_MIN_CONFIDENCE
-        if confidence < RECOGNITION_MIN_CONFIDENCE:
-            flags.add("low_recognition_confidence")
-        if recog.get("camera_view") == "unclear":
-            flags.add("poor_camera_angle")
-
-        # 2) Biomechanics, reps and form checks
-        fam = family_for(ex_name, exercise.get("category") if exercise else None) if recognised else None
-        a = analyse(track, fam)
-        flags.update(a.flags)
-        spoken = spoken_count(transcript)
-        if spoken is not None:
-            a.metrics["spoken_count"] = spoken
-            if a.rep_count is not None and abs(spoken - a.rep_count) > 1:
-                flags.add("rep_count_disagrees_with_audio")
-                a.rep_confidence = round(max(0.0, a.rep_confidence - 0.25), 3)
-                if a.rep_confidence < REP_RELIABLE:
-                    a.rep_count, a.incomplete_reps = None, None
-                    flags.add("low_rep_confidence")
-        quality, problems, tips = grade_quality(track.detection_rate, a, stats, info)
-        if info["truncated"]:
-            flags.add("truncated")
-
-        # 3) Comparison with the previous analysis of the same exercise
-        prev = previous_analysis(client_id, exercise["id"] if exercise else None, vid)
-        comparison = None
-        if prev and a.overall is not None and score_of(prev) is not None:
-            comparison = {
-                "previous_analysis_id": prev["id"],
-                "previous_date": prev["created_at"][:10],
-                "overall_delta": round(a.overall - float(score_of(prev)), 1),
-                "deltas": {k: round(v - float(score_of(prev, k)), 1) for k, v in a.scores.items() if score_of(prev, k) is not None},
-            }
-
-        # 4) Report: numbers are measured; the model only words them
-        facts = {
-            "repetitions": a.rep_count, "incomplete_repetitions": a.incomplete_reps, "form_score_out_of_10": None if a.overall is None else round(a.overall / 10),
-            "scores_out_of_100": a.scores, "measured_issues": [{k: i[k] for k in ("label", "detail", "cue", "severity") if k in i} for i in a.issues],
-            "strengths": a.strengths, "assessed": a.assessed, "not_assessed": a.not_assessed, "camera_view": a.view,
-            "video_quality": quality, "video_quality_problems": problems, "quality_flags": sorted(flags),
-            "clearly_visible_notes": [n["note"] for n in recog["visual_notes"]], "compared_to_previous": comparison,
-            "hold_seconds": a.metrics.get("hold_seconds"), "cadence_spm": a.metrics.get("cadence_spm"),
-        }
-        wording: dict = {}
-        if recognised and quality != "Unusable":
             try:
-                wording = ai.report_wording(ex_name, facts)
-            except Exception as e:  # noqa: BLE001 - fall back to the deterministic wording
-                log("report wording failed", e)
-        report = build_report(
-            exercise_name=ex_name, variation=recog.get("variation"), confidence=confidence, analysis=a, quality=quality,
-            quality_problems=problems, tips=tips, wording=wording, visual_notes=recog["visual_notes"], recognised=recognised,
-            truncated=info["truncated"],
-        )
-        insufficient = report["analysis_status"] == "insufficient_quality"
-        feedback = wording.get("trainer_feedback") or (
-            "The analysis could not be completed reliably: " + ", ".join(problems or ["the movement was not clearly visible"])
-            + ". Ask the client to re-film with the whole body in frame, side-on or 45°, in good light."
-            if insufficient else "; ".join(f"{i['label']}: {i['cue']}" for i in a.issues[:2]) or "No form issues detected.")
+                recog = pending_recog.result()
+            except Exception as e:  # noqa: BLE001 - carry on with the caption / trainer's exercise
+                log("recognition failed", e)
+                recog = {"exercise": None, "confidence": 0.0, "visual_notes": [], "camera_view": None}
+            transcript = pending_speech.result()
 
-        # 5) Save pose data, thumbnail and the analysis
-        base = video["storage_path"].rsplit(".", 1)[0]
-        pose_path = f"{base}.pose.json"
-        SB.storage.from_("client-videos").upload(pose_path, json.dumps(track.to_json()).encode(), {"content-type": "application/json", "upsert": "true"})
-        thumb = thumbnail_jpeg(norm, a.reps[0].peak if a.reps else 0.5)
-        thumb_path = None
-        if thumb:
-            thumb_path = f"{base}.jpg"
-            SB.storage.from_("client-videos").upload(thumb_path, thumb, {"content-type": "image/jpeg", "upsert": "true"})
+            # 1) Exercise recognition
+            flags: set[str] = set()
+            exercise, ex_name, confidence = resolve_exercise(video, recog, cat, flags)
+            recognised = bool(ex_name) and confidence >= RECOGNISED_MIN_CONFIDENCE
+            if confidence < RECOGNITION_MIN_CONFIDENCE:
+                flags.add("low_recognition_confidence")
+            if recog.get("camera_view") == "unclear":
+                flags.add("poor_camera_angle")
+
+            # 2) Biomechanics, reps and form checks
+            fam = family_for(ex_name, exercise.get("category") if exercise else None) if recognised else None
+            a = analyse(track, fam)
+            flags.update(a.flags)
+            spoken = spoken_count(transcript)
+            if spoken is not None:
+                a.metrics["spoken_count"] = spoken
+                if a.rep_count is not None and abs(spoken - a.rep_count) > 1:
+                    flags.add("rep_count_disagrees_with_audio")
+                    a.rep_confidence = round(max(0.0, a.rep_confidence - 0.25), 3)
+                    if a.rep_confidence < REP_RELIABLE:
+                        a.rep_count, a.incomplete_reps = None, None
+                        flags.add("low_rep_confidence")
+            quality, problems, tips = grade_quality(track.detection_rate, a, stats, info)
+            if info["truncated"]:
+                flags.add("truncated")
+
+            # 3) Comparison with the previous analysis of the same exercise
+            prev = previous_analysis(client_id, exercise["id"] if exercise else None, vid)
+            comparison = None
+            if prev and a.overall is not None and score_of(prev) is not None:
+                comparison = {
+                    "previous_analysis_id": prev["id"],
+                    "previous_date": prev["created_at"][:10],
+                    "overall_delta": round(a.overall - float(score_of(prev)), 1),
+                    "deltas": {k: round(v - float(score_of(prev, k)), 1) for k, v in a.scores.items() if score_of(prev, k) is not None},
+                }
+
+            # Pose data and the thumbnail are saved in the background while the report is written.
+            base = video["storage_path"].rsplit(".", 1)[0]
+            pose_path = f"{base}.pose.json"
+            thumb_at = a.reps[0].peak if a.reps else 0.5
+
+            def save_media() -> str | None:
+                try:
+                    SB.storage.from_("client-videos").upload(pose_path, json.dumps(track.to_json()).encode(), {"content-type": "application/json", "upsert": "true"})
+                    thumb = thumbnail_jpeg(norm, thumb_at)
+                    if not thumb:
+                        return None
+                    SB.storage.from_("client-videos").upload(f"{base}.jpg", thumb, {"content-type": "image/jpeg", "upsert": "true"})
+                    return f"{base}.jpg"
+                except Exception as e:  # noqa: BLE001 - never lose an analysis over a thumbnail
+                    log("saving pose/thumbnail failed", e)
+                    return None
+
+            pending_media = pool.submit(save_media)
+
+            # 4) Report: numbers are measured; the model only words them
+            facts = {
+                "repetitions": a.rep_count, "incomplete_repetitions": a.incomplete_reps, "form_score_out_of_10": None if a.overall is None else round(a.overall / 10),
+                "scores_out_of_100": a.scores, "measured_issues": [{k: i[k] for k in ("label", "detail", "cue", "severity") if k in i} for i in a.issues],
+                "strengths": a.strengths, "assessed": a.assessed, "not_assessed": a.not_assessed, "camera_view": a.view,
+                "video_quality": quality, "video_quality_problems": problems, "quality_flags": sorted(flags),
+                "clearly_visible_notes": [n["note"] for n in recog["visual_notes"]], "compared_to_previous": comparison,
+                "hold_seconds": a.metrics.get("hold_seconds"), "cadence_spm": a.metrics.get("cadence_spm"),
+            }
+            wording: dict = {}
+            if recognised and quality != "Unusable":
+                try:
+                    wording = ai.report_wording(ex_name, facts)
+                except Exception as e:  # noqa: BLE001 - fall back to the deterministic wording
+                    log("report wording failed", e)
+            report = build_report(
+                exercise_name=ex_name, variation=recog.get("variation"), confidence=confidence, analysis=a, quality=quality,
+                quality_problems=problems, tips=tips, wording=wording, visual_notes=recog["visual_notes"], recognised=recognised,
+                truncated=info["truncated"],
+            )
+            insufficient = report["analysis_status"] == "insufficient_quality"
+            feedback = wording.get("trainer_feedback") or (
+                "The analysis could not be completed reliably: " + ", ".join(problems or ["the movement was not clearly visible"])
+                + ". Ask the client to re-film with the whole body in frame, side-on or 45°, in good light."
+                if insufficient else "; ".join(f"{i['label']}: {i['cue']}" for i in a.issues[:2]) or "No form issues detected.")
+
+            # 5) Save the analysis
+            thumb_path = pending_media.result()
 
         metrics = {k: v for k, v in a.metrics.items() if not k.startswith("_")}
         metrics.update(probe=info, frame_stats=stats, recognition={k: recog.get(k) for k in ("exercise", "variation", "confidence", "camera_view", "equipment", "person_visible")})
@@ -319,7 +335,8 @@ def process(video: dict):
     folder = exercise["category"] if exercise and exercise.get("category") else (ex_name or "Unsorted")
     link = f"{DASHBOARD_URL}/clients/{client_id}?tab=videos" if DASHBOARD_URL else None
     send_whatsapp(trainer.get("whatsapp_number"), trainer_message(report, client["full_name"], sorted(flags), comparison, feedback, folder, notified, link))
-    log("done", vid, row["id"], report["analysis_status"])
+    log("done", vid, row["id"], report["analysis_status"],
+        f"total {time.monotonic() - t_start:.1f}s (download+checks {t_dl:.1f}s, pose {t_pose:.1f}s for {len(track.times)} frames)")
 
 
 # ---------------------------------------------------------------- health / wake endpoint
