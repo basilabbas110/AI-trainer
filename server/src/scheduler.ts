@@ -2,7 +2,7 @@ import { DateTime } from 'luxon';
 import { db } from './clients.js';
 import { autoSessionSummaries, issueMissingInvoices } from './business.js';
 import { monthlyPdf, periodData, weeklySummaryText } from './reports.js';
-import { logOutbound, notifyTrainer } from './services.js';
+import { logOutbound, notifyTrainer, wakeVideoWorker } from './services.js';
 import { fmtDateTime, fmtMoney } from './time.js';
 import { sendText, sendTextOrTemplate } from './whatsapp.js';
 
@@ -45,6 +45,11 @@ export function startScheduler() {
  */
 const STALL_MARK = 'stalled: waiting for the video worker';
 async function stalledVideos() {
+  // Videos waiting for a minute or more: nudge the worker (it may have gone to sleep).
+  const { count } = await db.from('videos').select('id', { count: 'exact', head: true })
+    .eq('status', 'uploaded').lt('created_at', new Date(Date.now() - 60_000).toISOString())
+    .gt('created_at', new Date(Date.now() - 24 * 3600_000).toISOString());
+  if (count) await wakeVideoWorker();
   const { data } = await db
     .from('videos')
     .select('id, trainer_id, source, created_at, trainers(full_name, whatsapp_number), clients(id, full_name, phone)')

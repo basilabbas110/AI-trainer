@@ -75,6 +75,11 @@ export const config = {
   video: {
     maxBytes: Number(process.env.MAX_VIDEO_MB ?? 64) * 1048576,
     maxSeconds: Number(process.env.MAX_VIDEO_UPLOAD_SECONDS ?? 180),
+    // The video worker's /wake URL (e.g. https://yourname-ai-trainer-video-worker.hf.space/wake).
+    // Called when a video is queued, so a sleeping worker starts right away.
+    workerWakeUrl: optional('VIDEO_WORKER_WAKE_URL'),
+    // Hugging Face token, only needed when the Space is private.
+    workerWakeToken: optional('VIDEO_WORKER_WAKE_TOKEN'),
   },
 
   remindersEnabled: (process.env.REMINDERS_ENABLED ?? 'true') !== 'false',

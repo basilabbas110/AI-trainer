@@ -12,7 +12,9 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import threading
 from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import time
 import traceback
 from datetime import datetime, timezone
@@ -320,6 +322,41 @@ def process(video: dict):
     log("done", vid, row["id"], report["analysis_status"])
 
 
+# ---------------------------------------------------------------- health / wake endpoint
+# Hosts such as Hugging Face Spaces need an HTTP port. GET / is a health check; GET /wake
+# makes the worker look for new videos immediately (the server calls it when a video arrives,
+# which also wakes a sleeping Space).
+
+WAKE = threading.Event()
+STATE: dict = {"started_at": datetime.now(timezone.utc).isoformat(), "processing": None, "processed": 0, "last_error": None}
+
+
+class _Health(BaseHTTPRequestHandler):
+    def do_GET(self):  # noqa: N802
+        if self.path.startswith("/wake"):
+            WAKE.set()
+        body = json.dumps({"ok": True, "service": "video-worker", **STATE}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    do_HEAD = do_GET
+
+    def log_message(self, *args):  # keep the logs for analyses
+        pass
+
+
+def serve_http():
+    port = os.environ.get("PORT")
+    if not port:
+        return
+    server = ThreadingHTTPServer(("0.0.0.0", int(port)), _Health)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    log("health endpoint on port", port)
+
+
 # ---------------------------------------------------------------- failures
 
 def fail(video: dict, reason: str, client_text: str | None, trainer_text: str):
@@ -332,6 +369,7 @@ def fail(video: dict, reason: str, client_text: str | None, trainer_text: str):
 
 
 def main():
+    serve_http()
     log("video worker started", "client notifications:", CLIENT_NOTIFICATIONS)
     while True:
         try:
@@ -341,17 +379,21 @@ def main():
             time.sleep(POLL_SECONDS * 2)
             continue
         if not claimed:
-            time.sleep(POLL_SECONDS)
+            WAKE.wait(POLL_SECONDS)
+            WAKE.clear()
             continue
         video = claimed[0]
+        STATE["processing"] = video["id"]
         try:
             process(video)
+            STATE["processed"] += 1
         except VideoRejected as e:
             # Validation failures are final: retrying the same file gives the same answer.
             log("rejected", video["id"], e.code)
             fail(video, f"{e.code}: {e.message}", f"⚠️ {e.message}", "⚠️ A video for *{client}* couldn't be analysed: " + e.message)
         except Exception as e:  # noqa: BLE001
             traceback.print_exc()
+            STATE["last_error"] = str(e)[:300]
             if video.get("attempts", 1) >= 3:
                 fail(video, str(e), "⚠️ Sorry, I couldn't analyse your video this time – your trainer has been notified. "
                                     "You can also try sending it again.",
@@ -360,6 +402,8 @@ def main():
             else:
                 SB.table("videos").update({"status": "uploaded", "error": str(e)[:500],
                                            "locked_at": datetime.now(timezone.utc).isoformat()}).eq("id", video["id"]).execute()
+        finally:
+            STATE["processing"] = None
 
 
 if __name__ == "__main__":

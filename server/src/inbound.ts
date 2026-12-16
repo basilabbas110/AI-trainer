@@ -8,7 +8,7 @@ import { rememberExchange, runAgent, type Ctx } from './agent/runtime.js';
 import { handleTrainerMenu, menuNumber } from './clientMenu.js';
 import { formActive, formIntent, handleForm, startForm } from './forms.js';
 import { trainerTools } from './agent/trainerTools.js';
-import { logOutbound, notifyTrainer } from './services.js';
+import { logOutbound, notifyTrainer, wakeVideoWorker } from './services.js';
 import { downloadMedia, markRead, sendText, type InboundMessage } from './whatsapp.js';
 
 const EXT: Record<string, string> = {
@@ -159,6 +159,7 @@ export async function handleInbound(msg: InboundMessage) {
           source: 'client_whatsapp', wa_media_id: msg.mediaId, mime_type: base, size_bytes: data.length, recorded_at: msg.timestamp.toISOString(),
         });
         if (ins.error) throw new Error(`video queue failed: ${ins.error.message}`);
+        void wakeVideoWorker();
         await db.from('whatsapp_messages').update(patch).eq('id', logged.data.id);
         // Answer straight away; the video worker sends the full analysis when it is ready.
         const ack = `🎥 Got your video${msg.caption ? ` (“${msg.caption.trim().slice(0, 60)}”)` : ''}! I'm analysing your exercise form now — you'll get your results here in a minute or two.`;

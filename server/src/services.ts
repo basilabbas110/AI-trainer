@@ -1,4 +1,5 @@
 import { DateTime } from 'luxon';
+import { config } from './config.js';
 import { db, must } from './clients.js';
 import { syncBooking } from './google.js';
 import { fmtDateTime } from './time.js';
@@ -222,6 +223,19 @@ function timeParts(t: string) {
 // ---------------------------------------------------------------------------
 // Notifications
 // ---------------------------------------------------------------------------
+
+/** Nudge the video worker (wakes a sleeping Hugging Face Space). Never throws or blocks for long. */
+export async function wakeVideoWorker() {
+  if (!config.video.workerWakeUrl) return;
+  try {
+    await fetch(config.video.workerWakeUrl, {
+      headers: config.video.workerWakeToken ? { Authorization: `Bearer ${config.video.workerWakeToken}` } : {},
+      signal: AbortSignal.timeout(8_000),
+    });
+  } catch {
+    /* a sleeping Space answers slowly while it starts; the request itself wakes it */
+  }
+}
 
 export async function notifyTrainer(trainer: any, text: string) {
   if (!trainer.whatsapp_number) return;

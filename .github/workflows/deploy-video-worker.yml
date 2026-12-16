@@ -1,0 +1,46 @@
+# Copies video-worker/ to the Hugging Face Space that runs it, on every push to main
+# that changes the worker (or by hand: Actions > Deploy video worker > Run workflow).
+#
+# One-time setup in GitHub > Settings > Secrets and variables > Actions:
+#   secret   HF_TOKEN  – Hugging Face access token with "write" permission
+#   variable HF_SPACE  – the Space id, e.g. yourname/ai-trainer-video-worker
+name: Deploy video worker
+
+on:
+  push:
+    branches: [main]
+    paths: ["video-worker/**", ".github/workflows/deploy-video-worker.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-video-worker
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Push video-worker/ to the Space
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_SPACE: ${{ vars.HF_SPACE }}
+        run: |
+          if [ -z "$HF_TOKEN" ] || [ -z "$HF_SPACE" ]; then
+            echo "::error::Set the HF_TOKEN secret and the HF_SPACE variable first (see the top of this file)."
+            exit 1
+          fi
+          HF_USER="${HF_SPACE%%/*}"
+          git clone "https://${HF_USER}:${HF_TOKEN}@huggingface.co/spaces/${HF_SPACE}" space
+          rsync -a --delete --exclude .git --exclude __pycache__ video-worker/ space/
+          cd space
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Space is already up to date."
+          else
+            git commit -m "Deploy ${GITHUB_SHA::7} from GitHub"
+            git push
+          fi
