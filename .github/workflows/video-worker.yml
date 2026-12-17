@@ -70,8 +70,15 @@ jobs:
           curl -fsSL https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz \
             | tar -xJ --strip-components=1 -C ~/worker-assets/ffmpeg --wildcards '*/ffmpeg' '*/ffprobe'
 
-      - name: System libraries for OpenCV
-        run: ldconfig -p | grep -q 'libGL.so.1' || (sudo apt-get update -qq && sudo apt-get install -y -qq libgl1 libglib2.0-0)
+      - name: System libraries for OpenCV and MediaPipe
+        run: |
+          missing=0
+          for lib in libGL.so.1 libEGL.so.1 libGLESv2.so.2; do ldconfig -p | grep -q "$lib" || missing=1; done
+          if [ $missing = 1 ]; then sudo apt-get update -qq && sudo apt-get install -y -qq libgl1 libegl1 libgles2 libglib2.0-0; fi
+
+      - name: Check MediaPipe loads
+        working-directory: video-worker
+        run: .venv/bin/python -c "from mediapipe.tasks.python.core import mediapipe_c_bindings as m; m.load_raw_library(); print('mediapipe native library OK')"
 
       - name: Analyse waiting videos
         env:
