@@ -267,13 +267,16 @@ def process(video: dict):
             def save_media() -> str | None:
                 try:
                     SB.storage.from_("client-videos").upload(pose_path, json.dumps(track.to_json()).encode(), {"content-type": "application/json", "upsert": "true"})
+                except Exception as e:  # noqa: BLE001 - the thumbnail is still worth saving
+                    log("saving pose track failed", e)
+                try:
                     thumb = thumbnail_jpeg(norm, thumb_at)
                     if not thumb:
                         return None
                     SB.storage.from_("client-videos").upload(f"{base}.jpg", thumb, {"content-type": "image/jpeg", "upsert": "true"})
                     return f"{base}.jpg"
                 except Exception as e:  # noqa: BLE001 - never lose an analysis over a thumbnail
-                    log("saving pose/thumbnail failed", e)
+                    log("saving thumbnail failed", e)
                     return None
 
             pending_media = pool.submit(save_media)
